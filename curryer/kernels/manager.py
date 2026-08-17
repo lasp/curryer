@@ -22,16 +22,24 @@ kernel-pool variables that were set directly (``pdpool``/``pcpool``/
 """
 
 import datetime
+import hashlib
 import logging
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
+from .. import utils
 from ..spicierpy import ext
 from . import cache, discovery
 
 logger = logging.getLogger(__name__)
 
 EARTH_ORIENTATION_CHOICES = ("none", "predict", "high_precision", "both")
+
+# Generated-kernel file extension by the kernel type in the config filename
+# (e.g. ``mission.fixed_offset.spk.json`` builds a ``.bsp``).
+_STATIC_KERNEL_EXTENSIONS = {".spk": ".bsp", ".ck": ".bc"}
 
 # Earth-orientation association frame kernel (static filename, no versioning).
 NAIF_EARTH_ASSOC_FK_REGEX = r"earth_assoc_itrf93\.tf"
@@ -127,6 +135,7 @@ class KernelManager:
         # Live SPICE state: created on first furnish, never serialized.
         self._loaded_kernels: ext.load_kernel | None = None
         self._naif_kernel_files: tuple | None = None
+        self._static_kernel_files: tuple | None = None
 
     def __enter__(self):
         return self
@@ -180,6 +189,7 @@ class KernelManager:
             self._loaded_kernels.unload(clear=True)
             self._loaded_kernels = None
         self._naif_kernel_files = None
+        self._static_kernel_files = None
 
     def _naif_kernel_patterns(self) -> list:
         """The NAIF set for this manager's Earth-orientation selection.
@@ -244,9 +254,99 @@ class KernelManager:
         self._naif_kernel_files = tuple(str(fn) for fn in kernel_files)
         logger.info("Loaded %d NAIF kernels", len(kernel_files))
 
+    def _build_static_kernel(self, config_path: Path, leapsecond_kernel: str) -> Path:
+        """Build (or reuse) one static kernel from a kernel-creation config.
+
+        Generated binaries are cached keyed on a hash of the config file's
+        content, so an edited config always rebuilds and an unchanged one is
+        served from the cache without invoking the SPICE utilities. The
+        leapsecond kernel is passed explicitly through the config properties
+        (the ``leapsecond_kernel`` override) — never through the
+        ``LEAPSECOND_FILE_ENV`` environment variable.
+        """
+        from . import create
+
+        config_path = Path(config_path)
+        kernel_type = config_path.suffixes[-2] if len(config_path.suffixes) >= 2 else ""
+        if kernel_type not in _STATIC_KERNEL_EXTENSIONS:
+            raise ValueError(
+                f"Cannot determine kernel type from config filename {config_path.name!r};"
+                f" expected one of {sorted(_STATIC_KERNEL_EXTENSIONS)} before the final suffix"
+            )
+        extension = _STATIC_KERNEL_EXTENSIONS[kernel_type]
+        stem = config_path.name.removesuffix("".join(config_path.suffixes[-2:]))
+        config_hash = hashlib.sha256(config_path.read_bytes()).hexdigest()[:12]
+
+        cache_dir = Path(self.cache_dir) if self.cache_dir is not None else utils.get_local_cache_dir()
+        entry = cache_dir / f"{stem}.{config_hash}{extension}"
+        if entry.is_file():
+            logger.debug("Static kernel cache hit (config hash %s): %s", config_hash, entry)
+            return entry
+
+        # Build in a short temp dir (SPICE's 80-character path limit applies
+        # to the output path too), then move into the cache.
+        from . import path_utils
+
+        build_dir = Path(tempfile.mkdtemp(prefix="curryer_", dir=path_utils.get_short_temp_dir()))
+        try:
+            output_kernel = build_dir / f"{stem}{extension}"
+            creator = create.KernelCreator(overwrite=True)
+            creator.write_from_json(
+                config_path,
+                output_kernel=output_kernel,
+                overrides={"leapsecond_kernel": str(leapsecond_kernel)},
+            )
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(output_kernel), entry)
+        finally:
+            shutil.rmtree(build_dir, ignore_errors=True)
+        logger.debug("Built static kernel (config hash %s): %s", config_hash, entry)
+        return entry
+
     def load_static_kernels(self) -> None:
-        """Generate and furnish the static mission kernels."""
-        raise NotImplementedError("Static tier lands with the KernelCreator orchestration work.")
+        """Generate and furnish the static mission kernels.
+
+        Ensures the NAIF tier is loaded first (leapseconds are required for
+        kernel generation), builds each config in `static_config_paths`
+        through :class:`curryer.kernels.create.KernelCreator` — reusing
+        cached binaries keyed on config content — and furnishes the
+        metakernel's kernels (when `metakernel_path` is set) followed by the
+        generated kernels. Idempotent: repeat calls are no-ops.
+        """
+        if self._static_kernel_files is not None:
+            logger.debug("Static kernels already loaded, skipping")
+            return
+
+        # Consistent initialization contract for cache-hit and rebuild paths.
+        self.load_naif_kernels()
+        leapsecond_kernel = self._naif_kernel_files[0]
+
+        # Construct the metakernel before building: construction applies its
+        # name/ID mappings (boddef), which the static configs may rely on to
+        # resolve body names during kernel generation.
+        mkrn = None
+        if self.metakernel_path is not None:
+            from .. import meta
+
+            mkrn = meta.MetaKernel.from_json(
+                self.metakernel_path,
+                relative=True,
+                mission_dir=self.mission_dir,
+                sds_dir=self.generic_kernel_dir,
+            )
+
+        built = [self._build_static_kernel(config_path, leapsecond_kernel) for config_path in self.static_config_paths]
+
+        to_furnish = []
+        if mkrn is not None:
+            to_furnish.extend(mkrn.sds_kernels)
+            to_furnish.extend(mkrn.mission_kernels)
+        to_furnish.extend(built)
+
+        if to_furnish:
+            self.furnish(to_furnish)
+        self._static_kernel_files = tuple(str(fn) for fn in to_furnish)
+        logger.info("Loaded %d static kernels (%d generated)", len(to_furnish), len(built))
 
     def load_dynamic_kernels(self, sources) -> None:
         """Furnish per-granule dynamic kernels from ordered sources."""

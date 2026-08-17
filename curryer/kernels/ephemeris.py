@@ -155,6 +155,29 @@ class EphemerisStateProperties(AbstractEphemerisProperties):
         super().__post_init__()
         self._update_paths(["frame_kernel"])
 
+        # Resolve body/frame names while the frame kernel is furnished — the
+        # names it defines are otherwise unknown to SPICE at write time.
+        needs_resolution = [
+            (name, value)
+            for name, value in (
+                ("input_body", self.input_body),
+                ("input_center", self.input_center),
+                ("input_frame", self.input_frame),
+            )
+            if value is not None and not isinstance(value, spicierpy.obj.AbstractObj)
+        ]
+        if needs_resolution:
+            loaded_krns = None
+            if self.frame_kernel and os.path.isfile(self.frame_kernel):
+                loaded_krns = spicierpy.ext.load_kernel(self.frame_kernel)
+
+            for name, value in needs_resolution:
+                obj_type = spicierpy.obj.Frame if name == "input_frame" else spicierpy.obj.Body
+                setattr(self, name, obj_type(value))
+
+            if loaded_krns is not None:
+                loaded_krns.unload(clear=True)
+
     def to_dict(self):
         """Convert the properties class to a dict for creating kernels."""
         config = super().to_dict()
