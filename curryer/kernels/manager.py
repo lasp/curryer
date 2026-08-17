@@ -23,13 +23,30 @@ kernel-pool variables that were set directly (``pdpool``/``pcpool``/
 
 import datetime
 import logging
+import re
 from pathlib import Path
 
 from ..spicierpy import ext
+from . import cache, discovery
 
 logger = logging.getLogger(__name__)
 
 EARTH_ORIENTATION_CHOICES = ("none", "predict", "high_precision", "both")
+
+# Earth-orientation association frame kernel (static filename, no versioning).
+NAIF_EARTH_ASSOC_FK_REGEX = r"earth_assoc_itrf93\.tf"
+
+# The generic NAIF set: (filename pattern, rolling) in furnish order. Rolling
+# kernels (the Earth-orientation binaries, republished under stable names)
+# revalidate against `cache_timeout`; the others never go stale.
+_NAIF_BASE_PATTERNS = (
+    (discovery.NAIF_LSK_REGEX, False),  # Leapseconds first: time conversions.
+    (discovery.NAIF_DE_REGEX, False),
+    (discovery.NAIF_PCK_REGEX, False),
+)
+_NAIF_EOP_FK_PATTERN = (NAIF_EARTH_ASSOC_FK_REGEX, False)
+_NAIF_EOP_PREDICT_PATTERN = (discovery.NAIF_EARTH_EXTENDED_PCK_REGEX, True)
+_NAIF_EOP_HIGH_PREC_PATTERN = (discovery.NAIF_HIGH_PREC_PCK_REGEX, True)
 
 
 class KernelManager:
@@ -109,6 +126,7 @@ class KernelManager:
 
         # Live SPICE state: created on first furnish, never serialized.
         self._loaded_kernels: ext.load_kernel | None = None
+        self._naif_kernel_files: tuple | None = None
 
     def __enter__(self):
         return self
@@ -158,14 +176,73 @@ class KernelManager:
             logger.debug("Clearing the SPICE kernel pool (clear_pool_on_teardown=True)")
             spicierpy.kclear()
             self._loaded_kernels = None
-            return
-        if self._loaded_kernels is not None:
+        elif self._loaded_kernels is not None:
             self._loaded_kernels.unload(clear=True)
             self._loaded_kernels = None
+        self._naif_kernel_files = None
+
+    def _naif_kernel_patterns(self) -> list:
+        """The NAIF set for this manager's Earth-orientation selection.
+
+        Returns ``(pattern, rolling)`` pairs in furnish order: leapseconds
+        first, and the high-precision Earth-orientation kernel last so it
+        wins where it overlaps the predict kernel.
+        """
+        patterns = list(_NAIF_BASE_PATTERNS)
+        if self.earth_orientation != "none":
+            patterns.append(_NAIF_EOP_FK_PATTERN)
+        if self.earth_orientation in ("predict", "both"):
+            patterns.append(_NAIF_EOP_PREDICT_PATTERN)
+        if self.earth_orientation in ("high_precision", "both"):
+            patterns.append(_NAIF_EOP_HIGH_PREC_PATTERN)
+        return patterns
+
+    def _resolve_naif_kernel(self, pattern: str, rolling: bool, local_files: list) -> Path:
+        """Resolve one NAIF kernel pattern to a local file.
+
+        A match in `generic_kernel_dir` is used directly (no network); the
+        most recent (highest-versioned) local match wins. Otherwise the
+        kernel is discovered on the server and fetched through the cache,
+        with `cache_timeout` as the maximum age for rolling kernels.
+        """
+        matches = sorted(fn for fn in local_files if re.fullmatch(pattern, fn.name))
+        if matches:
+            logger.debug("Found local NAIF kernel: %s", matches[-1].name)
+            return matches[-1]
+        url = discovery.find_latest_naif_kernel_url(pattern, base_url=self.naif_url, flat=self.use_test_naif_url)
+        return cache.fetch(url, max_age=self.cache_timeout if rolling else None, cache_dir=self.cache_dir)
 
     def load_naif_kernels(self) -> None:
-        """Furnish the generic NAIF kernel set (leapsecond, DE, EOP)."""
-        raise NotImplementedError("NAIF tier lands with the earth-orientation selection work.")
+        """Furnish the generic NAIF kernel set.
+
+        Leapseconds, planetary ephemeris (DE), planetary constants (text
+        PCK), and — per the `earth_orientation` selection — the ITRF93
+        association frame kernel plus the predict and/or high-precision
+        Earth-orientation binaries, furnished predict-then-high-precision so
+        high-precision wins where they overlap.
+
+        Each kernel is taken from `generic_kernel_dir` when a local copy
+        exists, otherwise discovered on the NAIF server (or `naif_url`
+        mirror) and fetched through the kernel cache. Rolling
+        Earth-orientation kernels revalidate after `cache_timeout`; the
+        static set never goes stale. Idempotent: repeat calls are no-ops.
+        """
+        if self._naif_kernel_files is not None:
+            logger.debug("NAIF kernels already loaded, skipping")
+            return
+
+        local_files = []
+        if self.generic_kernel_dir is not None:
+            local_files = [fn for fn in Path(self.generic_kernel_dir).iterdir() if fn.is_file()]
+
+        kernel_files = [
+            self._resolve_naif_kernel(pattern, rolling, local_files)
+            for pattern, rolling in self._naif_kernel_patterns()
+        ]
+
+        self.furnish(kernel_files)
+        self._naif_kernel_files = tuple(str(fn) for fn in kernel_files)
+        logger.info("Loaded %d NAIF kernels", len(kernel_files))
 
     def load_static_kernels(self) -> None:
         """Generate and furnish the static mission kernels."""

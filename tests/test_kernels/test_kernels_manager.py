@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import responses
+
 from curryer import spicierpy, utils
 from curryer.kernels import manager
 from curryer.spicierpy import ext
@@ -129,10 +131,11 @@ class ManagerSkeletonTestCase(unittest.TestCase):
             "Text-kernel unload clears directly set kernel-pool variables",
         )
 
+    @responses.activate
     def test_tier_stubs_raise(self):
+        # responses is active with nothing registered: a stub that turns real
+        # must fail here loudly instead of silently reaching the network.
         mgr = manager.KernelManager()
-        with self.assertRaises(NotImplementedError):
-            mgr.load_naif_kernels()
         with self.assertRaises(NotImplementedError):
             mgr.load_static_kernels()
         with self.assertRaises(NotImplementedError):
