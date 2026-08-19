@@ -42,6 +42,10 @@ EARTH_ORIENTATION_CHOICES = ("none", "predict", "high_precision", "both")
 # (e.g. ``mission.fixed_offset.spk.json`` builds a ``.bsp``).
 _STATIC_KERNEL_EXTENSIONS = {".spk": ".bsp", ".ck": ".bc"}
 
+# Attributes holding live SPICE state or per-process tier bookkeeping. A
+# manager crosses a process boundary as configuration only, so these reset.
+_LIVE_STATE_ATTRS = ("_loaded_kernels", "_naif_kernel_files", "_static_kernel_files", "_dynamic_kernel_files")
+
 # Kernel file extensions recognized when a dynamic source is a directory;
 # anything else in the directory (manifests, logs, editor droppings) is skipped.
 _DYNAMIC_KERNEL_EXTENSIONS = frozenset(
@@ -205,6 +209,20 @@ class KernelManager:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.unload()
+
+    def __getstate__(self) -> dict:
+        """Pickle the configuration only, never live SPICE state.
+
+        A manager reaches a worker process as its constructor parameters and
+        furnishes its own kernels there. Carrying the tier bookkeeping across
+        would leave the receiving manager believing kernels are furnished in a
+        process where they are not, so every loader would skip its work. The
+        load-kernel handle must not travel either: it unloads on garbage
+        collection, so a copy of it would tear down the original's kernels.
+        """
+        state = self.__dict__.copy()
+        state.update(dict.fromkeys(_LIVE_STATE_ATTRS))
+        return state
 
     @property
     def loaded(self) -> list:
