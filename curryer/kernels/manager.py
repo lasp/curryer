@@ -27,11 +27,12 @@ import logging
 import re
 import shutil
 import tempfile
+import typing
 from pathlib import Path
 
 from .. import utils
 from ..spicierpy import ext
-from . import cache, discovery
+from . import cache, coverage, discovery
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,44 @@ _NAIF_BASE_PATTERNS = (
 _NAIF_EOP_FK_PATTERN = (NAIF_EARTH_ASSOC_FK_REGEX, False)
 _NAIF_EOP_PREDICT_PATTERN = (discovery.NAIF_EARTH_EXTENDED_PCK_REGEX, True)
 _NAIF_EOP_HIGH_PREC_PATTERN = (discovery.NAIF_HIGH_PREC_PCK_REGEX, True)
+
+
+def _as_targets(targets) -> tuple:
+    """Normalize one target or an iterable of them into a tuple.
+
+    Guards the common footgun: a bare object name is a string, which would
+    otherwise iterate character by character.
+    """
+    if isinstance(targets, str | int) or not hasattr(targets, "__iter__"):
+        return (targets,)
+    return tuple(targets)
+
+
+class FurnishReport(typing.NamedTuple):
+    """What a manager has furnished, what is missing, and over what window.
+
+    Attributes
+    ----------
+    naif, static, dynamic : tuple of str
+        Kernel files furnished by each tier, in load order. A tier that has
+        not been loaded is empty.
+    missing : tuple of str
+        Kernels this manager furnished that are no longer in the SPICE kernel
+        pool, meaning another component unloaded or cleared them.
+    extras : tuple of str
+        Furnished kernels this manager did not load. Empty unless the report
+        was asked for them: coexisting SPICE users are expected, not an error.
+    coverage : tuple of curryer.kernels.coverage.ObjectCoverage
+        Per-target coverage over this manager's kernels. Empty unless targets
+        were given, since resolving coverage reads every kernel.
+    """
+
+    naif: tuple[str, ...]
+    static: tuple[str, ...]
+    dynamic: tuple[str, ...]
+    missing: tuple[str, ...]
+    extras: tuple[str, ...]
+    coverage: tuple
 
 
 def _expand_kernel_directory(directory: Path) -> list:
@@ -477,6 +516,112 @@ class KernelManager:
         logger.debug("Unloaded %d dynamic kernels", len(self._dynamic_kernel_files))
         self._dynamic_kernel_files = None
 
-    def ensure_furnished(self) -> None:
-        """Verify this manager's kernels are furnished in the SPICE pool."""
-        raise NotImplementedError("Furnish verification lands with the diagnostics work.")
+    def _coverage_scope(self) -> list:
+        """This manager's furnished kernels that carry time coverage.
+
+        Filtering by the pool's own kernel types keeps the text kernels (LSK,
+        FK, text PCK) out of a coverage query, which would otherwise reject
+        each one with a warning.
+        """
+        mine = set(self.loaded)
+        return [rec.file for rec in ext.loaded_kernels(coverage.COVERAGE_KERNEL_TYPES) if rec.file in mine]
+
+    def ensure_furnished(self, targets=None, start: int | None = None, stop: int | None = None) -> None:
+        """Verify this manager's kernels are furnished, and optionally covered.
+
+        Parameters
+        ----------
+        targets : int or str or Body or Frame or iterable, optional
+            Objects that must be covered by this manager's kernels. Default:
+            check the furnish state only.
+        start, stop : int, optional
+            Requested window in uGPS. Given alongside `targets`, every target
+            must be covered across the whole window; omitted, each target need
+            only have coverage somewhere.
+
+        Raises
+        ------
+        RuntimeError
+            If this manager has furnished nothing, or a kernel it furnished is
+            no longer in the SPICE kernel pool.
+        ValueError
+            If a window is given without targets, only one of `start`/`stop`
+            is given, or the targets are not covered as required.
+
+        Notes
+        -----
+        Scoped to this manager's own kernels: kernels furnished by other
+        in-process SPICE users are neither required here nor reported as a
+        problem. Ask :meth:`describe_loaded` for those.
+        """
+        if targets is None and (start is not None or stop is not None):
+            raise ValueError("A coverage window needs `targets` to check it against")
+        if (start is None) != (stop is None):
+            raise ValueError("Give both `start` and `stop` (ugps), or neither")
+
+        mine = self.loaded
+        if not mine:
+            raise RuntimeError(
+                "This manager has furnished no kernels; load a tier first (load_naif_kernels,"
+                " load_static_kernels, or load_dynamic_kernels)."
+            )
+
+        pool = {rec.file for rec in ext.loaded_kernels()}
+        if missing := [fn for fn in mine if fn not in pool]:
+            raise RuntimeError(
+                f"{len(missing)} of this manager's {len(mine)} kernels are no longer furnished:"
+                f" {missing}. Another SPICE user in this process most likely cleared the kernel"
+                " pool; reload the affected tier."
+            )
+
+        if targets is None:
+            return
+
+        targets = _as_targets(targets)
+        scope = self._coverage_scope()
+        if start is None:
+            if not coverage.valid_window(targets, kernels=scope):
+                raise ValueError(f"No window covers every target at once: {[str(target) for target in targets]}")
+            return
+        coverage.coverage_gaps(targets, start, stop, kernels=scope, error=True)
+
+    def describe_loaded(self, targets=None, include_extras: bool = False) -> FurnishReport:
+        """Report this manager's furnish state as a diagnostic.
+
+        Parameters
+        ----------
+        targets : int or str or Body or Frame or iterable, optional
+            Objects to resolve coverage windows for. Default: skip coverage,
+            which would otherwise read every furnished kernel.
+        include_extras : bool, optional
+            Also report furnished kernels this manager did not load. Off by
+            default — sharing the process with another SPICE user is normal,
+            so extras are a question to ask, not a condition to flag.
+            Default=False.
+
+        Returns
+        -------
+        FurnishReport
+            Per-tier kernels, anything missing from the pool, optionally the
+            extras, and optionally per-target coverage.
+
+        See Also
+        --------
+        ensure_furnished : Raise on the same conditions instead of reporting.
+        """
+        pool = {rec.file for rec in ext.loaded_kernels()}
+        mine = self.loaded
+
+        windows = ()
+        if targets is not None:
+            scope = self._coverage_scope()
+            windows = tuple(coverage.object_coverage(target, kernels=scope) for target in _as_targets(targets))
+
+        return FurnishReport(
+            naif=self._naif_kernel_files or (),
+            static=self._static_kernel_files or (),
+            dynamic=self._dynamic_kernel_files or (),
+            missing=tuple(fn for fn in mine if fn not in pool),
+            extras=tuple(sorted(pool.difference(mine))) if include_extras else (),
+            coverage=windows,
+        )
