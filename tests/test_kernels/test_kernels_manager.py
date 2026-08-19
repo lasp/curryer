@@ -137,8 +137,6 @@ class ManagerSkeletonTestCase(unittest.TestCase):
         # must fail here loudly instead of silently reaching the network.
         mgr = manager.KernelManager()
         with self.assertRaises(NotImplementedError):
-            mgr.load_dynamic_kernels([])
-        with self.assertRaises(NotImplementedError):
             mgr.ensure_furnished()
 
 

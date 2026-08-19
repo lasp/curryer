@@ -43,6 +43,8 @@ HTTP_ATTEMPTS = 3
 HTTP_TIMEOUT_SEC = 30
 HTTP_BACKOFF_SEC = (1, 5, 20)
 
+REMOTE_SCHEMES = ("http://", "https://", "s3://")
+
 
 def get_with_retries(url: str, dest=None, timeout: int = HTTP_TIMEOUT_SEC, attempts: int = HTTP_ATTEMPTS):
     """GET a URL with backoff retries.
@@ -213,6 +215,11 @@ def fetch(
     return entry
 
 
+def is_remote(source: str | Path) -> bool:
+    """Whether a kernel source is a remote URL or S3 URI rather than a local path."""
+    return str(source).startswith(REMOTE_SCHEMES)
+
+
 def _basename(source: str) -> str:
     """Base filename of a source path, URL, or S3 URI.
 
@@ -222,7 +229,7 @@ def _basename(source: str) -> str:
         If the source has no file basename (e.g. ends with ``/``), which
         would otherwise alias the cache directory itself.
     """
-    if source.startswith(("http://", "https://", "s3://")):
+    if is_remote(source):
         name = os.path.basename(urlparse(source).path)
     else:
         name = Path(source).name

@@ -41,6 +41,12 @@ EARTH_ORIENTATION_CHOICES = ("none", "predict", "high_precision", "both")
 # (e.g. ``mission.fixed_offset.spk.json`` builds a ``.bsp``).
 _STATIC_KERNEL_EXTENSIONS = {".spk": ".bsp", ".ck": ".bc"}
 
+# Kernel file extensions recognized when a dynamic source is a directory;
+# anything else in the directory (manifests, logs, editor droppings) is skipped.
+_DYNAMIC_KERNEL_EXTENSIONS = frozenset(
+    {".bsp", ".bc", ".bpc", ".bes", ".bds", ".bdb", ".tf", ".ti", ".tls", ".tm", ".tpc", ".tsc"}
+)
+
 # Earth-orientation association frame kernel (static filename, no versioning).
 NAIF_EARTH_ASSOC_FK_REGEX = r"earth_assoc_itrf93\.tf"
 
@@ -55,6 +61,23 @@ _NAIF_BASE_PATTERNS = (
 _NAIF_EOP_FK_PATTERN = (NAIF_EARTH_ASSOC_FK_REGEX, False)
 _NAIF_EOP_PREDICT_PATTERN = (discovery.NAIF_EARTH_EXTENDED_PCK_REGEX, True)
 _NAIF_EOP_HIGH_PREC_PATTERN = (discovery.NAIF_HIGH_PREC_PCK_REGEX, True)
+
+
+def _expand_kernel_directory(directory: Path) -> list:
+    """Kernel files directly inside a directory, sorted by name.
+
+    Not recursive: a dynamic kernel directory is a flat drop of one granule's
+    kernels, and sorting by name is what makes the furnish order reproducible.
+    """
+    entries = sorted(
+        fn for fn in directory.iterdir() if fn.is_file() and fn.suffix.lower() in _DYNAMIC_KERNEL_EXTENSIONS
+    )
+    if not entries:
+        raise FileNotFoundError(
+            f"No kernel files in dynamic kernel directory {directory};"
+            f" recognized extensions are {sorted(_DYNAMIC_KERNEL_EXTENSIONS)}"
+        )
+    return entries
 
 
 class KernelManager:
@@ -136,6 +159,7 @@ class KernelManager:
         self._loaded_kernels: ext.load_kernel | None = None
         self._naif_kernel_files: tuple | None = None
         self._static_kernel_files: tuple | None = None
+        self._dynamic_kernel_files: tuple | None = None
 
     def __enter__(self):
         return self
@@ -190,6 +214,7 @@ class KernelManager:
             self._loaded_kernels = None
         self._naif_kernel_files = None
         self._static_kernel_files = None
+        self._dynamic_kernel_files = None
 
     def _naif_kernel_patterns(self) -> list:
         """The NAIF set for this manager's Earth-orientation selection.
@@ -348,9 +373,109 @@ class KernelManager:
         self._static_kernel_files = tuple(str(fn) for fn in to_furnish)
         logger.info("Loaded %d static kernels (%d generated)", len(to_furnish), len(built))
 
-    def load_dynamic_kernels(self, sources) -> None:
-        """Furnish per-granule dynamic kernels from ordered sources."""
-        raise NotImplementedError("Dynamic tier lands with the manifest-ordered source work.")
+    def _resolve_dynamic_sources(self, sources) -> list:
+        """Resolve dynamic kernel sources to local files, preserving order.
+
+        A lone directory expands to its kernel files sorted by name. Every
+        other input is an ordered sequence of sources: remote ones resolve
+        through the kernel cache, local files that exist are used where they
+        sit, and anything else falls through to the cache, so a warm cache
+        serves a manifest with no network.
+        """
+        # `cache.is_remote` also catches a lone cloud path object (e.g.
+        # cloudpathlib's S3Path), which is not a `pathlib.Path` subclass and
+        # would otherwise fall through to the sequence branch.
+        if isinstance(sources, str | Path) or cache.is_remote(sources):
+            local = None if cache.is_remote(sources) else Path(sources).expanduser()
+            if local is not None and local.is_dir():
+                return _expand_kernel_directory(local)
+            sources = [sources]
+
+        resolved = []
+        for source in sources:
+            local = None if cache.is_remote(source) else Path(source).expanduser()
+            if local is not None and local.is_dir():
+                raise ValueError(
+                    "Dynamic kernel sources must be files or remote specifiers, not directories:"
+                    f" {source}. Pass a directory on its own to expand it in sorted order."
+                )
+            if local is not None and local.is_file():
+                resolved.append(local)
+            else:
+                resolved.append(cache.fetch(source, cache_dir=self.cache_dir))
+
+        if not resolved:
+            raise ValueError("No dynamic kernel sources given")
+        return resolved
+
+    def load_dynamic_kernels(self, sources, load_base_tiers: bool = True) -> None:
+        """Furnish per-granule dynamic kernels from ordered sources.
+
+        Parameters
+        ----------
+        sources : str or pathlib.Path or iterable
+            Kernel sources in furnish order: local paths, ``s3://`` URIs, or
+            ``http(s)://`` URLs, typically in manifest order. A single
+            directory is expanded to the kernel files directly inside it,
+            sorted by name; a directory nested inside a sequence is rejected,
+            since it would make the manifest order ambiguous.
+        load_base_tiers : bool, optional
+            Load the NAIF and static tiers first, so dynamic kernels furnish on
+            top of them. Default=True; set False to furnish dynamic kernels on
+            their own.
+
+        Raises
+        ------
+        ValueError
+            If `sources` is empty, or an entry in a sequence is a directory.
+        FileNotFoundError
+            If a directory holds no recognized kernel files, or a source is
+            neither reachable nor cached.
+
+        Notes
+        -----
+        Remote sources resolve through the kernel cache; existing local files
+        are furnished where they sit, so per-granule kernels are neither copied
+        nor made to compete for a single basename-keyed cache entry. Cached
+        entries never expire here — granule kernels are write-once products
+        under unique names, so revalidating each one would cost a request per
+        granule and change nothing.
+
+        Sources this manager already furnished dynamically are skipped, making
+        a repeated manifest a no-op. SPICE resolves overlapping data in favor
+        of the last kernel loaded, so call :meth:`unload_dynamic` first when a
+        manifest's ordering has to hold exactly.
+        """
+        if load_base_tiers:
+            self.load_static_kernels()
+
+        resolved = self._resolve_dynamic_sources(sources)
+        already = self._dynamic_kernel_files or ()
+        new_kernels = [fn for fn in resolved if str(fn) not in already]
+        if not new_kernels:
+            logger.debug("Dynamic kernels already loaded, skipping")
+            return
+
+        self.furnish(new_kernels)
+        self._dynamic_kernel_files = already + tuple(str(fn) for fn in new_kernels)
+        logger.info("Loaded %d dynamic kernels", len(new_kernels))
+
+    def unload_dynamic(self) -> None:
+        """Unload this manager's dynamic kernels, leaving the base tiers loaded.
+
+        Unloads in reverse furnish order, so the next granule pays only for its
+        own kernels instead of accumulating every earlier granule's.
+
+        The text-kernel caveat on :meth:`unload` applies here too: dynamic
+        kernels are normally binary SPK/CK, but unloading a text one clears the
+        kernel pool and re-furnishes the remaining text kernels.
+        """
+        if not self._dynamic_kernel_files:
+            return
+        for kernel in reversed(self._dynamic_kernel_files):
+            self._loaded_kernels.unload(kernel)
+        logger.debug("Unloaded %d dynamic kernels", len(self._dynamic_kernel_files))
+        self._dynamic_kernel_files = None
 
     def ensure_furnished(self) -> None:
         """Verify this manager's kernels are furnished in the SPICE pool."""
