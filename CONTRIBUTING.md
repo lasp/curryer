@@ -50,16 +50,10 @@ mission.
 
 ## Open a pull request
 
-Say what changed, why, and how you checked it. If a numerical result changes, show the size of the
-difference.
-
-Before you ask for a review, check that:
-
-- [ ] the tests and pre-commit pass
-- [ ] the change follows the [review rules](standards/review-rules.md)
-- [ ] public functions have complete docstrings, with units and frames
-- [ ] the changelog and docs are up to date
-- [ ] renamed public functions keep a deprecated alias
+Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md), which GitHub adds to the description, and go
+through its checklist before you ask for a review. Start with a few sentences that stand on their own:
+what was wrong or missing, who it affected, and what the pull request does about it. Many people read
+only that part.
 
 One maintainer must approve. Then rebase onto `main`, and the pull request is squash merged.
 
