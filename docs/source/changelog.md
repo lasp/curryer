@@ -140,6 +140,9 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   time derivatives of the orbital-frame angles, which is not the scan-rate quantity product
   fields of those names usually carry; a mission that needs a rate computes it from its own
   mechanism angles. Requesting either name raises `KeyError`.
+- **`write_setup` writes paths as given** -- `curryer.kernels.writer.write_setup` no longer
+  shortens long paths, and its `parent_dir` argument is removed. A path over 80 characters raises
+  `ValueError` unless `validate=False`. Kernel writers and `KernelCreator` still shorten paths.
 
 ### New
 
@@ -173,6 +176,10 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 
 ### Fixes
 
+- Processes that create kernels at the same time can share a temp directory. Links to long kernel
+  paths had a fixed name, so one process could replace or delete a link another was reading (#210).
+  Each link now has its own name, 9 characters longer; a file whose link would exceed 80
+  characters is copied instead. Links are also removed when preparing the kernel setup fails.
 - Matched errors were converted to degrees with 111.0 km/degree and back with the WGS-84 radius,
   a 0.29% north-south error; both now use `WGS84_SEMI_MAJOR_AXIS_KM`.
 - Per-GCP attribution in `verify()` follows the measurements that survive filtering.

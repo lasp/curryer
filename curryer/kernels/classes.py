@@ -170,10 +170,13 @@ class AbstractKernelWriter(metaclass=ABCMeta):
 
         # Prepare the input data (transformed chunks) and setup configuration (text).
         input_data_chunks = self.prepare_input_data(input_data)
-        setup_txt = self.prepare_setup_config()
+        try:
+            setup_txt = self.prepare_setup_config()
 
-        # Write the kernel.
-        return self.write_kernel(filename, input_data_chunks, setup_txt, overwrite=overwrite, append=append)
+            # Write the kernel.
+            return self.write_kernel(filename, input_data_chunks, setup_txt, overwrite=overwrite, append=append)
+        finally:
+            self._cleanup_temp_kernel_files()
 
     @abstractmethod
     def prepare_input_data(self, input_data: pd.DataFrame) -> list[pd.DataFrame]:
@@ -337,19 +340,19 @@ class AbstractKernelWriter(metaclass=ABCMeta):
     def _cleanup_temp_kernel_files(self):
         """Clean up temporary kernel files created during path shortening.
 
-        These are kernel files that were copied to /tmp to avoid the 80-character
-        path limit. They need to exist during kernel generation but should be
-        cleaned up afterward to avoid accumulating in /tmp.
+        These are links to, or copies of, kernel files whose paths exceed the
+        80-character limit. They need to exist during kernel generation but should
+        be cleaned up afterward to avoid accumulating in the temp directory.
 
         Notes
         -----
-        This method is called automatically in the finally block of write_kernel()
-        to ensure cleanup happens even if kernel generation fails. Errors during
-        cleanup are logged but do not interrupt the process.
+        Called in the finally blocks of __call__() and write_kernel(), so cleanup
+        happens even if preparing the setup or generating the kernel fails. Errors
+        during cleanup are logged but do not interrupt the process.
         """
         for temp_file in self._temp_kernel_files:
             try:
-                if os.path.exists(temp_file):
+                if os.path.lexists(temp_file):
                     os.remove(temp_file)
                     logger.debug(f"Cleaned up temp kernel file: {temp_file}")
             except OSError as e:
@@ -366,9 +369,7 @@ class AbstractKernelWriter(metaclass=ABCMeta):
 
         # Format the setup file text. Doesn't actually write to a file since
         # none was provided.
-        return write_setup(
-            None, self.KTYPE, config, mappings=self.properties.mappings, validate=True, parent_dir=self.parent_dir
-        )
+        return write_setup(None, self.KTYPE, config, mappings=self.properties.mappings, validate=True)
 
     @contextmanager
     def _safe_write_setup_config(self, setup_txt):

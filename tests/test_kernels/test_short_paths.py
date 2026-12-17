@@ -6,6 +6,7 @@ two strategies: symlink → copy.
 """
 
 import logging
+import multiprocessing
 import os
 import shutil
 import tempfile
@@ -13,11 +14,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
+
+from curryer import spicierpy
+from curryer.kernels import ephemeris
 from curryer.kernels.classes import AbstractKernelWriter
 from curryer.kernels.path_utils import (
     _convert_paths_to_strings,
     _is_file_property,
     copy_to_short_path,
+    create_short_symlink,
     get_path_strategy_config,
     get_short_temp_dir,
     update_invalid_paths,
@@ -25,6 +31,15 @@ from curryer.kernels.path_utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+PROCESS_TIMEOUT_SEC = 60
+
+
+def _make_long_dir(base) -> Path:
+    """Create a directory whose files exceed SPICE's 80-character path limit."""
+    long_dir = Path(base) / ("a" * 40) / ("b" * 40)
+    long_dir.mkdir(parents=True)
+    return long_dir
 
 
 class TestShortTempDir(unittest.TestCase):
@@ -160,6 +175,8 @@ class TestUpdateInvalidPaths(unittest.TestCase):
 
             # Fix with update_invalid_paths
             result, temp_files = update_invalid_paths(config, max_len=80, try_copy=True)
+            for temp_file in temp_files:
+                self.addCleanup(os.remove, temp_file)
 
             fixed_path = result["properties"]["clock_kernel"]
 
@@ -207,6 +224,8 @@ class TestUpdateInvalidPaths(unittest.TestCase):
 
             # Fix all paths
             result, temp_files = update_invalid_paths(config, max_len=80, try_copy=True)
+            for temp_file in temp_files:
+                self.addCleanup(os.remove, temp_file)
 
             # All should be shortened
             for key in ["clock_kernel", "frame_kernel", "leapsecond_kernel"]:
@@ -293,16 +312,15 @@ class TestCleanupTempKernelFiles(unittest.TestCase):
 
             # Mock os.remove to raise OSError (simulating permission error)
             with patch("os.remove", side_effect=OSError("Permission denied")):
-                with patch("os.path.exists", return_value=True):
-                    # Should not raise, just log warning
-                    with self.assertLogs("curryer.kernels.classes", level="WARNING") as log_context:
-                        AbstractKernelWriter._cleanup_temp_kernel_files(kernel)
+                # Should not raise, just log warning
+                with self.assertLogs("curryer.kernels.classes", level="WARNING") as log_context:
+                    AbstractKernelWriter._cleanup_temp_kernel_files(kernel)
 
-                    # Verify warning was logged
-                    self.assertTrue(
-                        any("Failed to clean up" in message for message in log_context.output),
-                        "Should log warning about cleanup failure",
-                    )
+                # Verify warning was logged
+                self.assertTrue(
+                    any("Failed to clean up" in message for message in log_context.output),
+                    "Should log warning about cleanup failure",
+                )
 
             # Verify list was cleared despite error
             self.assertEqual(len(kernel._temp_kernel_files), 0, "Temp files list should be empty after cleanup")
@@ -408,15 +426,14 @@ class TestCleanupTempKernelFiles(unittest.TestCase):
             # On some systems, removing read-only files might fail
             # Use mock to guarantee we test the exception path
             with patch("os.remove", side_effect=OSError("Read-only file")):
-                with patch("os.path.exists", return_value=True):
-                    with self.assertLogs("curryer.kernels.classes", level="WARNING") as log_context:
-                        # Should not raise exception
-                        AbstractKernelWriter._cleanup_temp_kernel_files(kernel)
+                with self.assertLogs("curryer.kernels.classes", level="WARNING") as log_context:
+                    # Should not raise exception
+                    AbstractKernelWriter._cleanup_temp_kernel_files(kernel)
 
-                    # Verify warning was logged
-                    warning_messages = [msg for msg in log_context.output if "Failed to clean up" in msg]
-                    self.assertEqual(len(warning_messages), 1, "Should log one warning")
-                    self.assertIn("Read-only file", warning_messages[0])
+                # Verify warning was logged
+                warning_messages = [msg for msg in log_context.output if "Failed to clean up" in msg]
+                self.assertEqual(len(warning_messages), 1, "Should log one warning")
+                self.assertIn("Read-only file", warning_messages[0])
 
             # Verify list was still cleared
             self.assertEqual(len(kernel._temp_kernel_files), 0, "Temp files list should be empty after cleanup")
@@ -429,6 +446,104 @@ class TestCleanupTempKernelFiles(unittest.TestCase):
                     os.remove(temp_file_path)
             except (OSError, PermissionError):
                 pass  # Best effort cleanup
+
+
+def _write_after(writer, data, kernel_file, prepared, may_write):
+    """Process target: create the writer's links, then wait before writing the kernel."""
+    chunks = writer.prepare_input_data(data)
+    setup_txt = writer.prepare_setup_config()
+    prepared.set()
+    if not may_write.wait(PROCESS_TIMEOUT_SEC):
+        raise TimeoutError("Was not told to write the kernel")
+    writer.write_kernel(kernel_file, chunks, setup_txt)
+
+
+class TestWriterLinks(unittest.TestCase):
+    """Test the links a kernel writer makes for a leapsecond kernel with a long path."""
+
+    def setUp(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.work_dir = Path(tmpdir.name)
+
+        # Short enough for the links themselves to fit in 80 characters.
+        link_dir = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(link_dir.cleanup)
+        self.link_dir = Path(link_dir.name)
+
+        # Without the copy fallback, a writer whose link is unusable fails.
+        env = patch.dict(os.environ, {"CURRYER_TEMP_DIR": str(self.link_dir), "CURRYER_DISABLE_COPY": "true"})
+        env.start()
+        self.addCleanup(env.stop)
+
+        lsk = _make_long_dir(self.work_dir) / "naif0012.tls"
+        shutil.copy(Path(__file__).parents[2] / "data" / "generic" / "naif0012.tls", lsk)
+
+        spicierpy.boddef("ISS_SC", -125544)
+        self.properties = {
+            "input_body": "ISS_SC",
+            "input_frame": "J2000",
+            "input_center": "EARTH",
+            "input_data_units": {"angles": "radians", "distances": "km"},
+            "input_time_type": "et",
+            "input_time_columns": ["et"],
+            "spk_type": "INTERP_HERMITE_UNEVEN",
+            "polynom_degree": 3,
+            "leapsecond_kernel": str(lsk),
+        }
+        self.data = pd.DataFrame({"et": [float(60 * ith) for ith in range(10)]})
+        for ith, col in enumerate(["position_x", "position_y", "position_z", "velocity_x", "velocity_y", "velocity_z"]):
+            self.data[col] = 7000.0 + ith
+
+    def make_writer(self, **properties):
+        props = ephemeris.EphemerisStateProperties(**{**self.properties, **properties})
+        return ephemeris.EphemerisStateWriter(properties=props)
+
+    @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(), "Requires fork")
+    def test_concurrent_processes_write_kernels(self):
+        """A process that finishes first does not remove the link another still needs."""
+        context = multiprocessing.get_context("fork")
+        kernel_files = [self.work_dir / "first.bsp", self.work_dir / "second.bsp"]
+        prepared = [context.Event(), context.Event()]
+        may_write = [context.Event(), context.Event()]
+        processes = [
+            context.Process(target=_write_after, args=(self.make_writer(), self.data, *args), daemon=True)
+            for args in zip(kernel_files, prepared, may_write)
+        ]
+
+        for process, event in zip(processes, prepared):
+            process.start()
+            self.assertTrue(event.wait(PROCESS_TIMEOUT_SEC))
+        for process, event in zip(processes, may_write):
+            event.set()
+            process.join(PROCESS_TIMEOUT_SEC)
+
+        self.assertEqual([process.exitcode for process in processes], [0, 0])
+        for kernel_file in kernel_files:
+            self.assertTrue(kernel_file.is_file(), kernel_file)
+        self.assertEqual(os.listdir(self.link_dir), [])
+
+    def test_links_removed_when_setup_is_invalid(self):
+        missing_kernel = str(self.work_dir / ("c" * 80) / "missing.tpc")
+        writer = self.make_writer(planet_kernels=[missing_kernel])
+        with self.assertRaisesRegex(ValueError, "failed validation"):
+            writer(self.data, self.work_dir / "test.bsp")
+        self.assertEqual(os.listdir(self.link_dir), [])
+
+    def test_links_removed_when_mkspk_fails(self):
+        with patch("curryer.kernels.classes.utils.capture_subprocess", side_effect=RuntimeError("mkspk failed")):
+            with self.assertRaisesRegex(RuntimeError, "mkspk failed"):
+                self.make_writer()(self.data, self.work_dir / "test.bsp")
+        self.assertEqual(os.listdir(self.link_dir), [])
+
+    def test_dangling_link_removed(self):
+        writer = self.make_writer()
+        writer.prepare_setup_config()
+        self.assertEqual(len(os.listdir(self.link_dir)), 1)
+        os.remove(self.properties["leapsecond_kernel"])
+
+        writer._cleanup_temp_kernel_files()
+        self.assertEqual(os.listdir(self.link_dir), [])
 
 
 class TestSymlinkStrategy(unittest.TestCase):
@@ -492,6 +607,60 @@ class TestSymlinkStrategy(unittest.TestCase):
             # Clean up symlink
             if os.path.exists(fixed_path):
                 os.remove(fixed_path)
+
+    def test_links_to_same_named_files_are_independent(self):
+        """Each call makes its own link, and removing one leaves the others."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sources = []
+            for name in ("first", "second"):
+                source = Path(tmpdir) / name / "kernel.tls"
+                source.parent.mkdir()
+                source.write_text(name)
+                sources.append(source)
+            link_dir = Path(tmpdir) / "links"
+            link_dir.mkdir()
+
+            links = [create_short_symlink(source, link_dir) for source in (*sources, sources[0])]
+
+            self.assertEqual([link.read_text() for link in links], ["first", "second", "first"])
+            for link in links:
+                self.assertTrue(link.name.endswith("_kernel.tls"), link.name)
+
+            links[2].unlink()
+            self.assertEqual([link.read_text() for link in links[:2]], ["first", "second"])
+
+    def test_symlink_over_max_len_is_removed(self):
+        """A link that is itself too long is not left behind."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source = _make_long_dir(tmpdir) / "kernel.tls"
+            source.write_text("CONTENT")
+            link_dir = Path(tmpdir) / "links"
+            link_dir.mkdir()
+
+            result, temp_files = update_invalid_paths(
+                {"leapsecond_kernel": str(source)}, max_len=10, try_copy=False, temp_dir=link_dir
+            )
+
+            self.assertEqual(result["leapsecond_kernel"], str(source))
+            self.assertEqual(temp_files, [])
+            self.assertEqual(os.listdir(link_dir), [])
+
+    def test_symlink_over_max_len_falls_back_to_copy(self):
+        """A file whose link is too long is copied, and only the copy remains."""
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory(dir="/tmp") as short_dir:
+            source = _make_long_dir(tmpdir) / f"{'k' * 60}.tls"
+            source.write_text("CONTENT")
+
+            result, temp_files = update_invalid_paths(
+                {"leapsecond_kernel": str(source)}, max_len=80, try_copy=True, temp_dir=Path(short_dir)
+            )
+
+            copy = Path(result["leapsecond_kernel"])
+            self.assertLessEqual(len(str(copy)), 80)
+            self.assertFalse(copy.is_symlink())
+            self.assertEqual(copy.read_text(), "CONTENT")
+            self.assertEqual(temp_files, [str(copy)])
+            self.assertEqual(os.listdir(short_dir), [copy.name])
 
     def test_symlink_fallback_to_copy(self):
         """Test fallback to copy when symlink fails."""
