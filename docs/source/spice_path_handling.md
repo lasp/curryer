@@ -22,7 +22,7 @@ Curryer automatically shortens long paths using a **two-strategy approach**.
 
 ### Strategy 1: Symlink (Preferred and Always Tried First)
 
-**How it works:** Creates a symbolic link in a short temp directory with simple naming: `curryer_{filename}`
+**How it works:** Creates a symbolic link in a short temp directory, named `curryer_{8 hex digits}_{filename}`. Every link has its own name, so processes creating kernels at the same time can share the directory.
 
 **Advantages:**
 
@@ -36,13 +36,13 @@ Curryer automatically shortens long paths using a **two-strategy approach**.
 - **Works:** Linux, macOS, Unix, EC2, most containers
 - **May fail:** Windows (requires admin/dev mode), restricted permissions containers.
 
-**Automatic Fallback:** If symlink creation fails, curryer automatically tries the copy strategy
+**Automatic Fallback:** If symlink creation fails, or the link's own path would exceed 80 characters, curryer automatically tries the copy strategy. The longest file name that can be linked is `62 - len(temp_dir)` characters: 58 in `/tmp`.
 
 **Example:**
 
 ```
 Original: /var/folders/3r/2r3w66hn4zdbtyfcw2d5b_ww00cdsj/T/kernels/naif0012.tls (85 chars)
-Symlink:  /tmp/curryer_naif0012.tls (25 chars)
+Symlink:  /tmp/curryer_3f9a1c07_naif0012.tls (34 chars)
 ```
 
 ### Strategy 2: File Copy (Backup option)
@@ -153,7 +153,7 @@ Curryer logs path-shortening operations for transparency:
 
 ```
 INFO: Path exceeds 80 chars (102 chars): naif0012.tls
-INFO:   → Using symlink: /tmp/curryer_naif0012.tls
+INFO:   → Using symlink: /tmp/curryer_3f9a1c07_naif0012.tls
 ```
 
 **Fallback to copy:**
@@ -193,7 +193,8 @@ The `AbstractKernelWriter` class:
 
 - Tracks temp files in `self._temp_kernel_files`
 - Calls `_cleanup_temp_kernel_files()` in a `finally` block
-- Deletes files even if kernel generation fails
+- Deletes files even if preparing the setup or generating the kernel fails
+- Cannot delete them if the process is killed; leftover `curryer_*` entries are safe to remove when no kernels are being created
 
 **Both strategies** create files in `/tmp` that need cleanup:
 

@@ -5,8 +5,11 @@
 
 import logging
 import os
+import tempfile
 import unittest
 from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 from curryer import utils
 from curryer.kernels import writer
@@ -64,6 +67,20 @@ class WriterSpkTestCase(unittest.TestCase):
         self.assertIsNone(r)
         self.assertIn("NAIF_BODY_CODE += ( -999 )", txt)
         self.assertIn("NAIF_BODY_NAME += ( 'spk_test' )", txt)
+
+    def test_write_setup_rejects_long_path(self):
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory(dir="/tmp") as link_dir:
+            kernel_file = Path(tmpdir) / ("x" * 80) / "naif0012.tls"
+            kernel_file.parent.mkdir()
+            kernel_file.touch()
+            self.spk_configs["LEAPSECONDS_FILE"] = str(kernel_file)
+
+            with patch.dict(os.environ, {"CURRYER_TEMP_DIR": link_dir}):
+                with self.assertRaisesRegex(ValueError, "failed validation"):
+                    writer.write_setup(
+                        setup_file=None, template="spk", mappings=self.naif_body, configs=self.spk_configs
+                    )
+            self.assertEqual(os.listdir(link_dir), [])
 
 
 class WriterCkTestCase(unittest.TestCase):

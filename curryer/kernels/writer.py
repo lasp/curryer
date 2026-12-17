@@ -11,7 +11,7 @@ from io import StringIO
 
 import jinja2
 
-from .path_utils import _convert_paths_to_strings, update_invalid_paths
+from .path_utils import _convert_paths_to_strings
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ env = jinja2.Environment(
 )
 
 
-def write_setup(setup_file, template, configs, mappings=None, overwrite=False, validate=True, parent_dir=None):
+def write_setup(setup_file, template, configs, mappings=None, overwrite=False, validate=True):
     """Write the kernel setup file.
 
     Parameters
@@ -40,7 +40,8 @@ def write_setup(setup_file, template, configs, mappings=None, overwrite=False, v
         Path to a template file for creating the setup_file, or a SPICE kernel
         type. If a SPICE kernel type, the default template will be used.
     configs : dict or dict-like
-        Values to write to the setup file.
+        Values to write to the setup file. Paths are written as given; one over
+        SPICE's 80-character limit raises a `ValueError` if `validate` is True.
         Item "spice_body": Dict-like structure with "name" (str) and "code"
         (str or int) items. Used to define the "body" in SPICE.
     mappings : dict, optional
@@ -52,9 +53,6 @@ def write_setup(setup_file, template, configs, mappings=None, overwrite=False, v
     validate : bool, optional
         Validate that the created text follows the kernel file requirements.
         Default=True. Validation failure will result in a `ValueError`.
-    parent_dir : str or Path, optional
-        Parent directory to use for non-absolute paths. Default is to use the
-        current working directory.
 
     Returns
     -------
@@ -69,10 +67,6 @@ def write_setup(setup_file, template, configs, mappings=None, overwrite=False, v
 
     if mappings is None:
         mappings = {}
-
-    # Try to shorten paths, but don't use copy strategy since we don't want temp files that need cleanup tracking
-    # Only symlinks are attempted here - if that fails, paths remain unchanged
-    configs, _ = update_invalid_paths(configs, try_copy=False, parent_dir=parent_dir)
 
     # Ensure all Path objects are converted to strings before template rendering
     configs = _convert_paths_to_strings(configs)

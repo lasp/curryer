@@ -8,6 +8,7 @@ import copy
 import logging
 import os
 import re
+import secrets
 import shutil
 import tempfile
 from pathlib import Path
@@ -138,10 +139,10 @@ def validate_path_length(path: Path, max_len: int = 80) -> None:
 
 
 def create_short_symlink(source_path: Path, temp_dir: Path) -> Path | None:
-    """Create a symlink in a short temp directory.
+    """Create a uniquely named symlink in a short temp directory.
 
-    Uses a simple naming scheme since symlinks are cheap to create/replace.
-    If a symlink already exists, it's replaced (idempotent operation).
+    The link is named ``curryer_<8 hex digits>_<source name>``. Each call
+    creates a new link, which the caller must remove.
 
     Parameters
     ----------
@@ -160,18 +161,11 @@ def create_short_symlink(source_path: Path, temp_dir: Path) -> Path | None:
     - Works on Linux/macOS by default
     - May fail on Windows or restricted environments
     - Failures are logged but don't raise exceptions
-    - Idempotent: reusing the same symlink name is safe
+    - Processes can share `temp_dir`: an existing link is never replaced
     """
     try:
-        # Simple unique name: prefix + original name
-        # No hash needed - symlinks are free to create/overwrite
-        symlink_name = f"curryer_{source_path.name}"
-        symlink_path = temp_dir / symlink_name
-
-        # Remove existing symlink/file if present (idempotent)
-        if symlink_path.exists() or symlink_path.is_symlink():
-            symlink_path.unlink()
-
+        # The source name ends up in the comments of the generated kernel.
+        symlink_path = temp_dir / f"curryer_{secrets.token_hex(4)}_{source_path.name}"
         os.symlink(source_path, symlink_path)
         logger.debug(f"Created symlink: {symlink_path}")
         return symlink_path
@@ -346,7 +340,8 @@ def update_invalid_paths(
     tuple
         (updated_config_dict, list_of_temp_files)
         - updated_config_dict: Configuration with shortened paths
-        - list_of_temp_files: List of temp file paths created (for cleanup)
+        - list_of_temp_files: List of temp file paths created. The caller must
+          remove them.
 
     See Also
     --------
@@ -435,7 +430,11 @@ def update_invalid_paths(
 
                 # Strategy 1: Symlink (always try first - zero cost)
                 symlink_path = create_short_symlink(fn, temp_dir)
-                if symlink_path and len(str(symlink_path)) <= max_len:
+                if symlink_path and len(str(symlink_path)) > max_len:
+                    symlink_path.unlink()
+                    symlink_path = None
+
+                if symlink_path:
                     item = str(symlink_path)  # Convert Path to str for config dict
                     temp_files_created.append(str(symlink_path))
                     modified_item = True
