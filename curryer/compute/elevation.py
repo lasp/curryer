@@ -13,6 +13,7 @@ UNAVCO Geoid Height Calculator
 import logging
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,44 @@ VDATUM_TO_EPSG = {
     "NAVD88": 5703,  # Vert.
     "AHD": 5711,  # Vert.
 }
+
+
+def _wrap_bounds(min_lon, max_lon, half_turn):
+    """Wrap padded longitudes while retaining a dateline crossing."""
+    if max_lon - min_lon >= 2 * half_turn:
+        raise ValueError(f"Longitude bounds [{min_lon}, {max_lon}] span a full turn or more")
+    if not -half_turn <= min_lon <= half_turn:
+        min_lon = (min_lon + half_turn) % (2 * half_turn) - half_turn
+    if not -half_turn <= max_lon <= half_turn:
+        max_lon = half_turn - (half_turn - max_lon) % (2 * half_turn)
+    return min_lon, max_lon
+
+
+def dem_tiles(
+    names: Iterable[str], min_lon: float, max_lon: float, min_lat: float, max_lat: float, pad: float = 0
+) -> set[str]:
+    """List available GMTED mean tiles for a region without accessing the filesystem.
+
+    Supply GMTED filenames as returned by a remote listing. Bounds and the
+    nonnegative margin are in degrees. Use min_lon > max_lon to cross the
+    dateline. As in Elevation, upper bounds are exclusive and the finest
+    available resolution wins. Missing tiles are omitted.
+    """
+    if not np.isfinite(pad) or pad < 0:
+        raise ValueError("pad must be finite and nonnegative")
+    if not (np.isfinite(min_lon) and np.isfinite(max_lon) and -90 <= min_lat <= max_lat <= 90):
+        raise ValueError("Invalid longitude or latitude bounds")
+    west, east = _wrap_bounds(min_lon, max_lon, 180)
+    if west > east:
+        east += 360
+    west, east = _wrap_bounds(west - pad, east + pad, 180)
+    paths = [Path(name) for name in names]
+    if not paths:
+        return set()
+    tiles = Elevation._select_tiles(
+        Elevation._tile_metadata(paths), west, east, max(-90, min_lat - pad), min(90, max_lat + pad)
+    )
+    return {tile.name for tile in tiles}
 
 
 class Elevation:
@@ -282,13 +321,21 @@ class Elevation:
         if self._metadata is not None:
             return self._metadata
 
+        self._metadata = self._tile_metadata(self.locate_files())
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("Generated DEM metadata:\n%s", self._metadata.to_string())
+        return self._metadata
+
+    @classmethod
+    def _tile_metadata(cls, files: Iterable[Path]) -> pd.DataFrame:
+        """Index GMTED paths by lower-left corner, statistic and resolution."""
         regex = re.compile(
             r"(?P<lat0>[0-9]{2})(?P<lat1>[NS])(?P<lon0>[0-9]{3})(?P<lon1>[EW])"
             r"_20101117_gmted_(?P<stat>[a-z]+)(?P<res>[0-9]{3}).tif",
             re.I,
         )
         metadata = []
-        for filepath in self.locate_files():
+        for filepath in files:
             match = regex.fullmatch(filepath.name)
             if match is None:
                 raise ValueError(f"Invalid file name pattern: {filepath}")
@@ -305,22 +352,15 @@ class Elevation:
                 dict(
                     ll_lon=lon,
                     ll_lat=lat,
-                    ur_lon=lon + self.LON_STEP,
-                    ur_lat=lat + self.LAT_STEP,
+                    ur_lon=lon + cls.LON_STEP,
+                    ur_lat=lat + cls.LAT_STEP,
                     arcsec=float(match.group("res")) / 10,
                     stat=match.group("stat"),
                     name=filepath,
                 )
             )
 
-        self._metadata = pd.DataFrame(metadata)
-
-        # Set a multi-dim index for faster lookups (~8x faster).
-        self._metadata = self._metadata.set_index(["ll_lon", "ll_lat", "stat", "arcsec"]).sort_index()
-
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug("Generated DEM metadata:\n%s", self._metadata.to_string())
-        return self._metadata
+        return pd.DataFrame(metadata).set_index(["ll_lon", "ll_lat", "stat", "arcsec"]).sort_index()
 
     @track_performance
     def lookup_file(
@@ -598,8 +638,17 @@ class Elevation:
         if not self.degrees:
             min_lon, max_lon, min_lat, max_lat = np.rad2deg((min_lon, max_lon, min_lat, max_lat))
 
-        start_lon = np.round(min_lon - (min_lon - self.LON_MID) % self.LON_STEP)
-        start_lat = np.round(min_lat - (min_lat - self.LAT_MID) % self.LAT_STEP)
+        files = self._select_tiles(self.describe_files(), min_lon, max_lon, min_lat, max_lat)
+        if not allow_empty and not files:
+            raise ValueError(f"Invalid lon/lat [{min_lon}:{max_lon}, {min_lat}:{max_lat}]. No DEMs intersect region!")
+
+        return files
+
+    @classmethod
+    def _select_tiles(cls, metadata, min_lon, max_lon, min_lat, max_lat) -> set[Path]:
+        """Select the highest-resolution mean tile in each intersecting cell (degrees)."""
+        start_lon = np.round(min_lon - (min_lon - cls.LON_MID) % cls.LON_STEP)
+        start_lat = np.round(min_lat - (min_lat - cls.LAT_MID) % cls.LAT_STEP)
 
         # Special case of wrapping the dateline.
         if min_lon > max_lon:
@@ -608,16 +657,11 @@ class Elevation:
             stop_lon = max_lon
 
         files = set()
-        for alon in np.arange(start_lon, stop_lon, self.LON_STEP):
-            for alat in np.arange(start_lat, max_lat, self.LAT_STEP):
-                # TODO: Request lowest available res? Defaults highest.
-                match = self.lookup_file(alon, alat, stat="mea", wrap_lon=True, degrees=True)
-                if match is not None:
-                    files.add(match["name"])
-
-        if not allow_empty and not files:
-            raise ValueError(f"Invalid lon/lat [{min_lon}:{max_lon}, {min_lat}:{max_lat}]. No DEMs intersect region!")
-
+        for lon in np.arange(start_lon, stop_lon, cls.LON_STEP):
+            for lat in np.arange(start_lat, max_lat, cls.LAT_STEP):
+                key = ((lon + 180) % 360 - 180, lat, "mea")
+                if key in metadata.index:
+                    files.add(metadata.loc[key].iloc[0]["name"])
         return files
 
     def _slice_file(
@@ -768,14 +812,7 @@ class Elevation:
         dateline.
 
         """
-        half_turn = 180 if self.degrees else np.pi
-        if max_lon - min_lon >= 2 * half_turn:
-            raise ValueError(f"Longitude bounds [{min_lon}, {max_lon}] span a full turn or more")
-        if not -half_turn <= min_lon <= half_turn:
-            min_lon = (min_lon + half_turn) % (2 * half_turn) - half_turn
-        if not -half_turn <= max_lon <= half_turn:
-            max_lon = half_turn - (half_turn - max_lon) % (2 * half_turn)
-
+        min_lon, max_lon = _wrap_bounds(min_lon, max_lon, 180 if self.degrees else np.pi)
         files = self._regional_files(min_lon, max_lon, min_lat, max_lat, allow_empty=False)
         files = sorted(files)
 

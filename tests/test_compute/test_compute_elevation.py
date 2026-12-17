@@ -21,6 +21,52 @@ xr.set_options(display_width=120)
 np.set_printoptions(linewidth=120)
 
 
+@pytest.mark.parametrize(
+    ("extent", "pad", "bounds", "expected"),
+    [
+        ((1, 2, 0, 1), 0, (1, 2, 0, 1), {"10S000E"}),
+        ((29, 30, 9, 10), 0, (29, 30, 9, 10), {"10S000E"}),
+        ((29, 30, 9, 10), 1, (28, 31, 8, 11), {"10S000E", "10S030E", "10N000E", "10N030E"}),
+        ((2, 4, 88, 90), 2, (0, 6, 86, 90), {"70N000E"}),
+        ((175, 185, 0, 1), 0, (175, -175, 0, 1), {"10S150E", "10S180W"}),
+        ((179, -179, 0, 1), 0, (179, -179, 0, 1), {"10S150E", "10S180W"}),
+        ((-180, -179, 0, 1), 1, (179, -178, -1, 2), {"10S150E", "10S180W"}),
+    ],
+)
+def test_dem_tiles_from_names(tmp_path, extent, pad, bounds, expected):
+    """Plan downloads before any files exist, then compare with regional lookups."""
+    suffix = "_20101117_gmted_mea150.tif"
+    names = [key + suffix for key in ("10S000E", "10S030E", "10N000E", "10N030E", "70N000E", "10S150E", "10S180W")]
+    names += ["10S000E_20101117_gmted_mea300.tif", "10S000E_20101117_gmted_max075.tif"]
+    planned = elevation.dem_tiles(iter(names), *extent, pad=pad)
+    assert planned == {key + suffix for key in expected}
+
+    for name in names:
+        (tmp_path / name).touch()
+    # Metadata lookups need neither the geoid download nor the height transformer.
+    dem = elevation.Elevation.__new__(elevation.Elevation)
+    dem.degrees = True
+    dem.data_dir = tmp_path
+    dem._files = dem._metadata = None
+    assert planned == {path.name for path in dem._regional_files(*bounds)}
+
+
+def test_dem_tiles_south_pole():
+    name = "90S000E_20101117_gmted_mea300.tif"
+    assert elevation.dem_tiles([name], 1, 2, -90, -89, pad=1) == {name}
+
+
+def test_dem_tiles_missing_and_invalid_inputs():
+    with pytest.raises(ValueError, match="full turn"):
+        elevation.dem_tiles([], -179, 179, 0, 1, pad=1)
+    assert elevation.dem_tiles([], 0, 1, 0, 1) == set()
+    assert elevation.dem_tiles(["10S030E_20101117_gmted_mea150.tif"], 0, 1, 0, 1) == set()
+    with pytest.raises(ValueError, match="pad"):
+        elevation.dem_tiles([], 0, 1, 0, 1, pad=-1)
+    with pytest.raises(ValueError, match="bounds"):
+        elevation.dem_tiles([], 0, 1, 91, 92)
+
+
 @pytest.mark.extra
 class ElevationTestCase(unittest.TestCase):
     def setUp(self) -> None:
