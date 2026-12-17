@@ -85,7 +85,7 @@ tier: reviewer · status: provisional · since: 2026-12 · evidence: pr-0070 (BS
 > lives in one shared helper. A second copy drifts from the first with nothing failing.
 
 Do not flag: a value restated in a test on purpose, so that the test fails when the source changes.
-scope: curryer/*.py, tests/*.py
+scope: curryer/*.py, tests/**.py
 example: fires on curryer#70 PRRT_kwDOLC3TPc5gKUYV; not on curryer#177@0e6f265 curryer/kernels/discovery.py::find_most_recent_naif_kernel "cache.get_with_retries("
 
 ### R-008 · A fallback that changes the result issues a warning
@@ -108,7 +108,7 @@ tier: reviewer · status: provisional · since: 2026-12 · evidence: pr-0133, pr
 > name that suggests a different shape, kind or extent misleads every later reader.
 
 Do not flag: an established public name kept for compatibility.
-scope: curryer/*.py, tests/*.py
+scope: curryer/*.py, tests/**.py
 example: fires on curryer#160 PRRT_kwDOLC3TPc6MVTHH; not on curryer#160@8cf7408 curryer/compute/geometry.py::_ProviderResults.boresight_intersection "ray_intersect_ellipsoid(self.boresight"
 
 ### R-010 · A rename is finished in the same change
@@ -120,7 +120,7 @@ tier: reviewer · status: provisional · since: 2026-12 · evidence: pr-0089 (ma
 > get time to move and nobody meets two names for one thing.
 
 Do not flag: a private name with no other caller; an old name in a changelog or a deprecated alias.
-scope: curryer/*.py, tests/*.py
+scope: curryer/*.py, tests/**.py
 example: fires on curryer#89 PRRT_kwDOLC3TPc5jfTpl; not on curryer#89@2ab4f66 curryer/compute/spatial.py::pixel_vectors "Boresight vector is queried from the instrument kernel"
 
 ### R-011 · Code lives in the module for its job
@@ -144,7 +144,7 @@ tier: reviewer · status: provisional · since: 2026-12 · evidence: pr-0113 (ma
 > change works.
 
 Do not flag: a refactor the existing tests already cover; a platform path the test run cannot reach.
-scope: curryer/*.py, tests/*.py
+scope: curryer/*.py, tests/**.py
 example: fires on curryer#113 PRRT_kwDOLC3TPc5qoRHO; not on curryer#113@8a8b7a8 tests/test_correction/test_correction.py::CorrectionUnifiedTests.test_offset_time_unit_conversion_integration "The end-to-end pipeline produces correct results"
 
 ### R-013 · Tests mock cloud services
@@ -167,7 +167,7 @@ tier: reviewer · status: provisional · since: 2026-12 · evidence: pr-0089 (ma
 > change.
 
 Do not flag: internal refactors, tests and tooling.
-scope: curryer/*.py, docs/source/*.md
+scope: curryer/*.py, docs/source/**.md
 example: fires on curryer#89 PRRT_kwDOLC3TPc5jgB4W; not on curryer#177@0e6f265 curryer/spicetime/leapsecond.py::update_file "version-independent, so it survives package upgrades"
 
 ### R-015 · Comments describe the code, not how it was written
@@ -178,7 +178,7 @@ tier: reviewer · status: provisional · since: 2026-12 · evidence: pr-0133 (me
 > change, or account of how it was made. Such text means nothing to a later reader and goes out of date.
 
 Do not flag: documentation of the project's own agent tooling.
-scope: curryer/*.py, tests/*.py
+scope: curryer/*.py, tests/**.py
 example: fires on curryer#133 PRRT_kwDOLC3TPc6Fxst0; not on curryer#133@a5f4d84 tests/test_correction/test_results.py::test_fmt_rms_finite "_fmt_rms(123.456)"
 
 ### R-016 · A test of a SPICE convention runs on a real kernel or a published value
