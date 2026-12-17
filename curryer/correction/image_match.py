@@ -103,6 +103,48 @@ class IntegratedImageMatchResult:
     convolved_gcp: ImageGrid
 
 
+def dynamic_psf(
+    subimage: ImageGrid,
+    gcp: ImageGrid,
+    r_iss_midframe_m: np.ndarray,
+    los_vectors_hs: np.ndarray,
+    optical_psfs: Iterable[OpticalPSFEntry],
+    geolocation_config: PSFSamplingConfig | None = None,
+) -> PSFGrid:
+    """Build the unnormalized matching kernel at the GCP grid resolution.
+
+    Accepts the same geometry and PSF inputs as `integrated_image_match`.
+    Use the returned grid to plan crop margins before running a search.
+    """
+    _, kernel = _matching_psfs(subimage, gcp, r_iss_midframe_m, los_vectors_hs, optical_psfs, geolocation_config)
+    return kernel
+
+
+def _matching_psfs(
+    subimage: ImageGrid,
+    gcp: ImageGrid,
+    r_iss_midframe_m: np.ndarray,
+    los_vectors_hs: np.ndarray,
+    optical_psfs: Iterable[OpticalPSFEntry],
+    geolocation_config: PSFSamplingConfig | None = None,
+) -> tuple[ProjectedPSF, PSFGrid]:
+    """Keep the intermediate projection for the full match result."""
+    geo_config = geolocation_config or PSFSamplingConfig()
+
+    logger.debug("Projecting the PSF...")
+    projected_psf = project_psf(r_iss_midframe_m, optical_psfs, subimage, los_vectors_hs)
+
+    logger.debug("Convolving the PSF with the Spacecraft...")
+    dynamic_psf = convolve_psf_with_spacecraft_motion(projected_psf, subimage, geo_config)
+
+    logger.debug("Zero padding the PSF...")
+    dynamic_psf = zero_pad_psf(dynamic_psf)
+
+    logger.debug("Resampling the PSF to the GCP resolution...")
+    dynamic_psf = resample_psf_to_gcp_resolution(dynamic_psf, gcp)
+    return projected_psf, dynamic_psf
+
+
 def integrated_image_match(
     subimage: ImageGrid,
     gcp: ImageGrid,
@@ -141,20 +183,10 @@ def integrated_image_match(
         Geolocation errors, correlation value, and intermediate products.
     """
 
-    geo_config = geolocation_config or PSFSamplingConfig()
     search_cfg = search_config or SearchConfig()
-
-    logger.debug("Projecting the PSF...")
-    projected_psf = project_psf(r_iss_midframe_m, optical_psfs, subimage, los_vectors_hs)
-
-    logger.debug("Convolving the PSF with the Spacecraft...")
-    dynamic_psf = convolve_psf_with_spacecraft_motion(projected_psf, subimage, geo_config)
-
-    logger.debug("Zero padding the PSF...")
-    dynamic_psf = zero_pad_psf(dynamic_psf)
-
-    logger.debug("Resampling the PSG to the GCP resolution...")
-    dynamic_psf = resample_psf_to_gcp_resolution(dynamic_psf, gcp)
+    projected_psf, dynamic_psf = _matching_psfs(
+        subimage, gcp, r_iss_midframe_m, los_vectors_hs, optical_psfs, geolocation_config
+    )
 
     logger.debug("Normalizing the PSF...")
     dynamic_psf = normalize_psf(dynamic_psf)
