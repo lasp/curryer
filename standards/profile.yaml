@@ -1,0 +1,28 @@
+public: true
+issue_tracker:
+  kind: github
+  statuses: []
+  pr_statuses: []
+internal:
+  domains: []
+  private_repositories: []
+tests:
+  command: "pytest"
+coverage:
+  command: "pytest --cov=curryer --cov-branch"
+gates:
+  tests: "pytest"
+depth:
+  light:
+    - { glob: "README.md", brief: "documentation" }
+    - { glob: "docs/**/*.md", brief: "documentation" }
+    - { glob: "docs/**/*.rst", brief: "documentation" }
+    - { glob: "pyproject.toml", hunk: "^version =", brief: "documentation" }
+  deep:
+    - "curryer/data/**"
+    - "curryer/kernels/**"
+    - "data/**"
+    - "curryer/correction/kernel_ops*"
+    - "curryer/compute/spatial.py"
+    - "curryer/spicetime/**"
+    - "curryer/spicierpy/**"

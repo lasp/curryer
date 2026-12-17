@@ -1,0 +1,2 @@
+# Prettier reads the * in a rule's file patterns as emphasis and rewrites it.
+standards/review-rules.md
