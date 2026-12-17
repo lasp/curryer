@@ -43,6 +43,9 @@ docker build --tag "curryer-tests" --target test . && docker run "curryer-tests"
 
 ## Making a Pull Request
 
+See [CONTRIBUTING.md](https://github.com/lasp/curryer/blob/main/CONTRIBUTING.md) for the steps and the
+review rules.
+
 ```{toctree}
 :maxdepth: 1
 

@@ -31,7 +31,7 @@ Please read [this page](https://lasp-curryer.readthedocs.io/en/latest/users.html
 
 ## Contributions
 
-We welcome contributions! Please check out our [developer guide](https://lasp-curryer.readthedocs.io/en/latest/developers.html) and follow our pull request standards to make a contribution.
+We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, make a change and open a pull request.
 
 When you are interacting with this repository, we ask that you follow the [LASP open source code of conduct](https://github.com/lasp/repository-template/blob/main/CODE_OF_CONDUCT.md).
 
