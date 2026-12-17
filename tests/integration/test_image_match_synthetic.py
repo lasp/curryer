@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from curryer.compute.spatial import geodetic_to_ecef
+from curryer.correction import image_match
 from curryer.correction.config import PSFSamplingConfig, SearchConfig
 from curryer.correction.grid_types import ImageGrid, OpticalPSFEntry
 from curryer.correction.image_match import integrated_image_match
@@ -117,3 +118,29 @@ def test_integrated_image_match_recovers_an_imposed_error(track_az_deg, error_km
     assert result.lat_error_km == pytest.approx(error_km[0], abs=0.015)
     assert result.lon_error_km == pytest.approx(error_km[1], abs=0.015)
     assert result.ccv_final > 0.999
+
+
+def test_dynamic_psf_matches_kernel_before_normalization(monkeypatch):
+    """A caller planning a crop can get the exact kernel without running a search."""
+    lat, lon = _ground(41.0)
+    r, los = _geometry(lat, lon)
+    psfs = _optical_psf()
+    subimage = ImageGrid(data=_observe(lat, lon, r, los, psfs), lat=lat, lon=lon)
+    chip = _chip()
+    kernel = image_match.dynamic_psf(subimage, chip, r, los, iter(psfs), SAMPLING)
+
+    normalize = image_match.normalize_psf
+    inputs = []
+
+    def capture(grid):
+        inputs.append(grid.data.copy())
+        return normalize(grid)
+
+    monkeypatch.setattr(image_match, "normalize_psf", capture)
+    result = integrated_image_match(subimage, chip, r, los, psfs, SAMPLING, SEARCH)
+
+    assert len(inputs) == 1
+    np.testing.assert_allclose(kernel.data, inputs[0])
+    np.testing.assert_allclose(kernel.lat, result.dynamic_psf.lat)
+    np.testing.assert_allclose(kernel.lon, result.dynamic_psf.lon)
+    np.testing.assert_allclose(kernel.data / np.nansum(kernel.data), result.dynamic_psf.data)
