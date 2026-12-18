@@ -147,7 +147,11 @@ class AbstractAttitudeProperties(AbstractKernelProperties):
 
         config["ANGULAR_RATE_PRESENT"] = self.input_angular_rate.value
         config["REFERENCE_FRAME_NAME"] = self.input_frame.name
-        config["INPUT_DATA_TYPE"] = self.input_data_type.value
+        # The writer converts flip-sign input to SPICE quaternions before calling msopck.
+        data_type = self.input_data_type
+        if data_type == AttitudeInputDataTypes.FLIPSIGN_QUAT:
+            data_type = AttitudeInputDataTypes.SPICE_QUAT
+        config["INPUT_DATA_TYPE"] = data_type.value
         config["CK_TYPE"] = self.ck_type.value
 
         if self.down_sample_tolerance:
@@ -274,7 +278,6 @@ class AttitudeWriter(AbstractKernelWriter):
         # Adjust to match SPICE's quat format.
         if self.properties.input_data_type == AttitudeInputDataTypes.FLIPSIGN_QUAT:
             table.loc[:, self.properties.input_data_columns[1:4]] *= -1
-            self.properties.input_data_type = AttitudeInputDataTypes.SPICE_QUAT
 
         # Convert input type to the stored type (i.e., UTC).
         #   NOTE: Can't use "ET" with negative times ("-" breaks MSOPCK).
@@ -291,7 +294,7 @@ class AttitudeWriter(AbstractKernelWriter):
 
         # Remove any invalid quaternions (e.g. CTIM right after reset).
         if "QUAT" in self.properties.input_data_type.name:
-            is_invalid = table[self.properties.input_data_columns].sum(axis=1) == 0
+            is_invalid = table[self.properties.input_data_columns].eq(0).all(axis=1)
             n_invalid = is_invalid.sum()
             if n_invalid > 0:
                 dt_min_bad = table[is_invalid].index.min()
