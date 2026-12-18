@@ -134,6 +134,36 @@ class AttitudeTestCase(unittest.TestCase):
                 self.assertEqual(input_times.min(), span[0])
                 self.assertEqual(input_times.max(), span[1])
 
+    def test_reuse_flip_sign_properties_preserves_rotation(self):
+        properties = attitude.AttitudeQuaternionProperties(**self.ctim_quat_prop)
+        reference = self.data_dir / "ctim" / "ctim_v01.attitude_apid1.ck.20230420.bc"
+        data = pd.read_csv(reference.with_suffix(".csv"), nrows=3)
+        # The reference CK uses SPICE quaternions. Express its samples in the flip-sign input convention.
+        data[["quaternion_x", "quaternion_y", "quaternion_z"]] *= -1
+        et = spicetime.adapt(data["UTC"].iloc[1], from_="utc", to="et")
+        with spicierpy.ext.load_kernel([properties.frame_kernel, properties.clock_kernel, reference]):
+            expected = spicierpy.pxform("J2000", "CTIM_COORD", et)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for index in range(2):
+                kernel = Path(tmpdir) / f"attitude_{index}.ck"
+                attitude.AttitudeWriter(properties=properties, bin_dir=self.bin_dir)(data, kernel)
+                with spicierpy.ext.load_kernel([properties.frame_kernel, properties.clock_kernel, kernel]):
+                    rotation = spicierpy.pxform("J2000", "CTIM_COORD", et)
+                    np.testing.assert_allclose(rotation, expected, atol=1e-12, rtol=0)
+
+        self.assertEqual(properties.input_data_type, attitude.AttitudeInputDataTypes.FLIPSIGN_QUAT)
+
+    def test_only_all_zero_quaternions_are_removed(self):
+        writer = self._gap_writer("ugps")
+        table = self._identity_quats(1_400_000_000_000_000 + np.arange(3) * 1_000_000, "ugps")
+        columns = writer.properties.input_data_columns
+        table.loc[0, columns] = [0.5, 0.5, -0.5, -0.5]
+        table.loc[1, columns] = 0.0
+
+        (chunk,) = writer.prepare_input_data(table)
+        np.testing.assert_array_equal(chunk[columns], table.loc[[0, 2], columns])
+
     def _gap_writer(self, time_type, gap_threshold="30s"):
         krn_prop = attitude.AttitudeQuaternionProperties(
             **{

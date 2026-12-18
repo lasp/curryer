@@ -167,6 +167,11 @@ with spicierpy.ext.load_kernel([mkrn.sds_kernels, mkrn.mission_kernels]):
 
 ### SPICE Kernel Creation
 
+For attitude data in the form `(c, -x, -y, -z)`, set `input_data_type` to
+`"FLIP SPICE QUATERNIONS"`. The writer reverses the signs of the three vector
+components on every write, even when you reuse the same properties object.
+It drops all-zero quaternions and keeps nonzero quaternions whose components sum to zero.
+
 Create CLARREO Dynamic Kernels:
 
 ```python

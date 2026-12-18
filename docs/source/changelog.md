@@ -173,6 +173,10 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 
 ### Fixes
 
+- Reusing `AttitudeQuaternionProperties` with `FLIP SPICE QUATERNIONS` no longer
+  inverts the rotation after the first write. The attitude writer now keeps valid
+  quaternions such as `(0.5, 0.5, -0.5, -0.5)` whose components sum to zero.
+
 - Matched errors were converted to degrees with 111.0 km/degree and back with the WGS-84 radius,
   a 0.29% north-south error; both now use `WGS84_SEMI_MAJOR_AXIS_KM`.
 - Per-GCP attribution in `verify()` follows the measurements that survive filtering.
