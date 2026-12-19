@@ -176,6 +176,8 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 - Matched errors were converted to degrees with 111.0 km/degree and back with the WGS-84 radius,
   a 0.29% north-south error; both now use `WGS84_SEMI_MAJOR_AXIS_KM`.
 - Per-GCP attribution in `verify()` follows the measurements that survive filtering.
+- Calling `TLERemoteAccessor.read()` with only a NORAD ID now requests the latest TLE
+  instead of the oldest.
 - File-pair verification downloads an `s3://` observation once per pair (it was read twice), and
   so does the correction loop.
 - The verification summary table's rows lined up with its borders only when the footer was not

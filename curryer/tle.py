@@ -153,7 +153,7 @@ class TLERemoteAccessor:
 
         else:
             logger.info("Defaulting TLE query to get latest TLE entry for NORAD ID [%d]", norad_cat_id)
-            query_url += f"/norad_cat_id/{norad_cat_id}/limit/1/orderby/EPOCH%20asc"
+            query_url += f"/norad_cat_id/{norad_cat_id}/limit/1/orderby/EPOCH%20desc"
 
         if columns:
             if not isinstance(columns, list):
