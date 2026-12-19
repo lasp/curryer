@@ -498,7 +498,7 @@ def infer_ids(spacecraft_name, spacecraft_id, instruments=None, from_dsn=False, 
     )
 
 
-def instrument_boresight(instrument, n_vectors=1, norm=False):
+def instrument_boresight(instrument, n_vectors=16, norm=False):
     """Retrieve an instrument's boresight vector from the kernel pool.
 
     Parameters
@@ -506,7 +506,7 @@ def instrument_boresight(instrument, n_vectors=1, norm=False):
     instrument : str or int or sds_spice.spicierypy.obj.Instrument
         The instrument ID, name or object to retrieve the boresight of.
     n_vectors : int, optional
-        Number of vectors to retrieve. Default=1
+        Maximum number of field-of-view boundary vectors. Default=16.
     norm : bool, optional
         Option to return normalized vectors. Default=False
 

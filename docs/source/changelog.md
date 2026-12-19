@@ -182,6 +182,7 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   the widest line.
 - `OFFSET_KERNEL` offsets were converted from arcseconds twice and applied about 2e5 times too
   small; they are applied in radians as `load_param_sets` returns them.
+- `instrument_boresight` now accommodates rectangular fields of view without a custom buffer size.
 - `CONSTANT_KERNEL` attitude kernels covered only their two sentinel epochs because the
   template's gap threshold split them; gap chunking is disabled for them.
 - `loop()` creates `work_dir` when it is missing; the kernel writers took the missing
