@@ -194,6 +194,8 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   so a custom `variable_name` in `parameter_metadata` works (it raised `KeyError`).
 - `CorrectionResult.met_threshold` counts only the pairs the best parameter set passes the
   match-quality gates on; it counted the errors of rejected pairs too.
+- `calc_cosine()` now normalizes nonzero target vectors whose components sum to zero,
+  so their length no longer scales the reported cosine.
 - The motion blur clipped the PSF. `convolve_psf_with_spacecraft_motion` returned the blurred
   PSF on the bounding box of its rotated frame, reused as a lat/lon box, so a PSF was cut off
   wherever the motion was not east-west (on a CLARREO flight chip with the motion 41 degrees from

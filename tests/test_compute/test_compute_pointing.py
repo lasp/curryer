@@ -14,6 +14,13 @@ logger = logging.getLogger(__name__)
 utils.enable_logging(extra_loggers=[__name__])
 
 
+def test_calc_cosine_normalizes_nonzero_vectors_with_cancelling_components():
+    targets = np.array([[1.0, -1.0, 0.0], [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]])
+    boresight = np.array([1.0, 0.0, 0.0])
+
+    npt.assert_allclose(pointing.calc_cosine(targets, boresight), [1 / np.sqrt(2), 0, 1])
+
+
 class PointingTestCase(unittest.TestCase):
     def setUp(self) -> None:
         root_dir = Path(__file__).parents[2]

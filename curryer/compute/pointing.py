@@ -47,9 +47,8 @@ def calc_cosine(target_state, boresight_vector):
 
     # Normalize the vectors.
     boresight_vector /= np.linalg.norm(boresight_vector, axis=0)
-    ix = np.where(target_state.sum(1) != 0)  # TODO: FIX Not real, but if inside a planet, cosine would be zero...
-    if len(ix[0]) > 0:
-        target_state[ix] /= np.linalg.norm(target_state[ix], axis=1)[..., None]
+    norms = np.linalg.norm(target_state, axis=1, keepdims=True)
+    np.divide(target_state, norms, out=target_state, where=norms != 0)
 
     # Cosine angle between the boresight and target, in the instrument frame.
     instrument_dot_target = (boresight_vector @ target_state[..., None])[..., 0]
