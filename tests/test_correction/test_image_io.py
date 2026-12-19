@@ -663,3 +663,14 @@ def test_select_los_rows_takes_the_detector_pixel_rows():
     los = np.column_stack([np.arange(8.0), np.zeros(8), np.ones(8)])
     np.testing.assert_array_equal(select_los_rows(los, np.array([2, 3, 4]), 3, "grid"), los[2:5])
     assert select_los_rows(los, None, 8, "grid") is los
+
+
+def test_small_cross_axis_changes_survive_netcdf(tmp_path):
+    grid = _make_grid()
+    grid.lat[:] += np.arange(10)[None, :] * 1e-5
+    grid.lon[:] -= np.arange(10)[:, None] * 1e-5
+    path = tmp_path / "rotated.nc"
+    save_image_grid(path, grid)
+    loaded = load_image_grid(path)
+    np.testing.assert_array_equal(loaded.lat, grid.lat)
+    np.testing.assert_array_equal(loaded.lon, grid.lon)

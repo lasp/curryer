@@ -205,6 +205,7 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 - The motion blur follows the frame step (rows of the subimage, along track), the direction the
   footprint moves during a frame; it followed the detector step (across track). It raises when
   the subimage has fewer than two frames or a mean frame step that is not finite or is zero.
+- NetCDF export collapses coordinates to one dimension only when all repeated values match exactly.
 - `resample_psf_to_gcp_resolution` centres the resampled weights on the middle of an odd number
   of samples, to within 1e-6 pixel; the grid started at the PSF's edge, so the centroid fell up to
   a chip pixel off centre and the convolution shifted the chip by that much (12-81 m on 100 m
