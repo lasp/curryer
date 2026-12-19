@@ -1503,5 +1503,13 @@ class BoresightOffsetAnglesTestCase(unittest.TestCase):
                     spatial.boresight_offset_angles(self.BORESIGHT, self.BORESIGHT, reference_vector=reference)
 
 
+def test_custom_ellipsoid_requires_complete_parameters():
+    ray = np.array([-1.0, 0.0, 0.0])
+    origin = np.array([3.0, 0.0, 0.0])
+    npt.assert_allclose(spatial.ray_intersect_ellipsoid(ray, origin, a=2.0, b=2.0, e2=0.0), [2.0, 0.0, 0.0])
+    with pytest.raises(TypeError, match="Must specify"):
+        spatial.ray_intersect_ellipsoid(ray, origin, a=2.0, b=2.0)
+
+
 if __name__ == "__main__":
     unittest.main()

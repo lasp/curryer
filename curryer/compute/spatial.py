@@ -778,7 +778,7 @@ def ray_intersect_ellipsoid(
         b = constants.WGS84_SEMI_MINOR_AXIS_KM
         e2 = constants.WGS84_ECCENTRICITY2
 
-    elif any(v is not None for v in (a, b, e2)):
+    elif any(v is None for v in (a, b, e2)):
         raise TypeError("Must specify `a`, `b`, and `e2`, or none of them!")
 
     pairwise = True
