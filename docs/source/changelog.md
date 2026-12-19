@@ -214,6 +214,7 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   image-match cases, which reproduced the clipped and shifted PSF, are removed; image matching
   is tested on a synthetic scene simulated independently of the convolution
   (`tests/integration/test_image_match_synthetic.py`).
+- Indexed regridding now leaves points well outside the input grid at the requested fill value.
 - `im_search` builds the chip interpolant once per search and evaluates a whole row of shifts per
   call, with identical results: about 8 times faster (2.3 s to 0.3 s per match with the default
   search, 0.30 s to 0.04 s with an 8 km, 31-point grid).

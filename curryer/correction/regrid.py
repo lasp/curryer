@@ -258,9 +258,9 @@ def _check_point_in_cell(
     lat_grid: np.ndarray,
     i: int,
     j: int,
+    tol: float = 1e-10,
 ) -> bool:
-    """Fast check if point is in cell [i,j]. Returns True/False."""
-    tol = 1e-10
+    """Check cell membership with a dimensionless barycentric tolerance."""
 
     # Get corner coordinates
     lon_tl, lat_tl = lon_grid[i, j], lat_grid[i, j]
@@ -535,7 +535,9 @@ def regrid_irregular_to_regular(
                 # bounds (e.g. from MATLAB) and Python's ECEF-to-geodetic results.
                 # Use the nearest cell (slight extrapolation) rather than NaN so
                 # that sub-pixel boundary mismatches don't create artefacts.
-                if nearest_fallback_cell is not None:
+                if nearest_fallback_cell is not None and _check_point_in_cell(
+                    point_lon, point_lat, lon_irregular, lat_irregular, *nearest_fallback_cell, tol=1e-3
+                ):
                     cell = nearest_fallback_cell
                     logger.debug(
                         f"Boundary snap at [{ii},{jj}] (lon={point_lon:.7f}, lat={point_lat:.7f}) → cell {cell}"
