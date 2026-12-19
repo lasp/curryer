@@ -517,5 +517,22 @@ class SpiceErrorClassifierTestCase(unittest.TestCase):
         self.assertIn("pxform_c --> PXFORM", msg)
 
 
+def test_rectangular_instrument_boresight(tmp_path):
+    kernel = tmp_path / "rectangle.ti"
+    kernel.write_text(r"""KPL/IK
+\begindata
+INS-999001_FOV_SHAPE = 'RECTANGLE'
+INS-999001_FOV_FRAME = 'J2000'
+INS-999001_BORESIGHT = ( 0 0 1 )
+INS-999001_FOV_CLASS_SPEC = 'ANGLES'
+INS-999001_FOV_REF_VECTOR = ( 1 0 0 )
+INS-999001_FOV_REF_ANGLE = ( 2 )
+INS-999001_FOV_CROSS_ANGLE = ( 1 )
+INS-999001_FOV_ANGLE_UNITS = 'DEGREES'
+""")
+    with ext.load_kernel(str(kernel)):
+        np.testing.assert_array_equal(ext.instrument_boresight(-999001), [0.0, 0.0, 1.0])
+
+
 if __name__ == "__main__":
     unittest.main()
