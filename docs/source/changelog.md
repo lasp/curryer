@@ -173,6 +173,7 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 
 ### Fixes
 
+- `ray_intersect_ellipsoid` accepts all three custom parameters together and still rejects partial input.
 - Matched errors were converted to degrees with 111.0 km/degree and back with the WGS-84 radius,
   a 0.29% north-south error; both now use `WGS84_SEMI_MAJOR_AXIS_KM`.
 - Per-GCP attribution in `verify()` follows the measurements that survive filtering.
