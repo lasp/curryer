@@ -186,6 +186,7 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   template's gap threshold split them; gap chunking is disabled for them.
 - `loop()` creates `work_dir` when it is missing; the kernel writers took the missing
   directory for a file name and wrote every kernel to that one path.
+- Kernel writers now raise ValueError when no input segments remain, leaving existing files untouched.
 - `OFFSET_KERNEL` and `OFFSET_TIME` values are stored in the output in their configured units
   (they were stored in radians and seconds under arcsecond and millisecond labels).
 - A failed parameter-set selection (no usable pair, or no set passing the gates on every usable

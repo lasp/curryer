@@ -514,10 +514,7 @@ class AbstractKernelWriter(metaclass=ABCMeta):
                 input_data = [input_data]
 
             if n_segments == 0:
-                logger.warning(
-                    "Skipping kernel creation due to missing input data: %s (n_segments=%d)", filename, n_segments
-                )
-                return str(filename), None
+                raise ValueError(f"No input data to write kernel: {filename}")
 
             logger.info(
                 "Creating kernel: %s (n_segments=%d, overwrite=%s, append=%s)", filename, n_segments, overwrite, append
