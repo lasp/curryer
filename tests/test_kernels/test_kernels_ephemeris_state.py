@@ -2,9 +2,11 @@ import logging
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from curryer import spicierpy, utils
 from curryer.kernels import ephemeris
@@ -82,6 +84,20 @@ class EphemerisStateTestCase(unittest.TestCase):
 
         chunks = state_writer.prepare_input_data(state_input_data)
         self.assertListEqual([len(chunk) for chunk in chunks], [10, 10, 10])
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_empty_kernel_write_preserves_output(tmp_path, existing):
+    path = tmp_path / "state.bsp"
+    if existing:
+        path.write_bytes(b"previous kernel")
+    writer = ephemeris.EphemerisStateWriter(properties=Mock(spec=ephemeris.EphemerisStateProperties))
+    with pytest.raises(ValueError, match="state.bsp"):
+        writer.write_kernel(path, [], setup_txt="", overwrite=True)
+    if existing:
+        assert path.read_bytes() == b"previous kernel"
+    else:
+        assert not path.exists()
 
 
 if __name__ == "__main__":
