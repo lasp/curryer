@@ -781,3 +781,33 @@ class TestSweepErgonomics:
     def test_update_param_index_out_of_range_rejected(self):
         with pytest.raises(IndexError):
             self._sweep().update_param(99, sigma=1.0)
+
+
+def test_offset_kernel_files_must_be_distinct():
+    roll = ParameterConfig(ptype=ParameterType.OFFSET_KERNEL, config_file=Path("attitude.json"), spec={"field": "roll"})
+    pitch = ParameterConfig(
+        ptype=ParameterType.OFFSET_KERNEL, config_file=Path("attitude.json"), spec={"field": "pitch"}
+    )
+    with pytest.raises(ValidationError, match="OFFSET_KERNEL.*attitude.json"):
+        Sweep(parameters=[roll, pitch])
+    Sweep(parameters=[roll, pitch.model_copy(update={"config_file": Path("other.json")})])
+
+
+@pytest.mark.parametrize("bounds", [[1, -1], [1], [1, 2, 3], [0, float("inf")], [float("nan"), 1]])
+def test_invalid_sampling_bounds(bounds):
+    with pytest.raises(ValidationError, match="bounds"):
+        ParameterSpec(bounds=bounds)
+
+
+def test_invalid_sampling_sigma():
+    with pytest.raises(ValidationError, match="sigma"):
+        ParameterSpec(sigma=-0.5)
+    ParameterSpec(bounds=[0, 0], sigma=0)
+
+
+def test_unknown_correction_keys(geo, minimal_sweep):
+    with pytest.raises(ValidationError, match="minimum_corelation"):
+        GeolocationConfig(**geo.model_dump(), minimum_corelation=0.6)
+    with pytest.raises(ValidationError) as exc:
+        Sweep(parameters=minimal_sweep.parameters, n_iteration=500, sead=3)
+    assert {error["loc"] for error in exc.value.errors()} == {("n_iteration",), ("sead",)}
