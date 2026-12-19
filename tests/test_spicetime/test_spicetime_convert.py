@@ -375,5 +375,10 @@ class SpiceTimeClassTestCase(unittest.TestCase):
             _ = times + dt64
 
 
+def test_utc_full_calendar_names():
+    result = convert.adapt("2023-09-13 00:00:00", "utc", "utc", date_format="%A, %B %d, %Y")
+    assert result == "Wednesday, September 13, 2023"
+
+
 if __name__ == "__main__":
     unittest.main()

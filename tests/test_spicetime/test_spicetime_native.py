@@ -220,5 +220,16 @@ class NativeDayFractionTestCase(unittest.TestCase):
             self.assertEqual(exp_gpsfrac, out_gpsfrac)
 
 
+def test_mixed_leap_second_times():
+    times = adapt(["2017-01-02", "2016-12-31 23:59:60.5", "2016-12-30"], "utc")
+    expected = np.array(["2017-01-02", "2017-01-01", "2016-12-30"], dtype="M8[us]")
+    npt.assert_array_equal(native.ugps2datetime(times), expected)
+    npt.assert_array_equal(
+        native.ugps_to_gps_fraction(times), native.ugps_to_gps_fraction(native.datetime2ugps(expected))
+    )
+    with npt.assert_raises_regex(ValueError, "Found .*1.* times"):
+        native.ugps2datetime(times, ceil_leapseconds=False)
+
+
 if __name__ == "__main__":
     unittest.main()
