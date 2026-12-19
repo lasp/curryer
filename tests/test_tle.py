@@ -1,6 +1,7 @@
 import logging
 import re
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -102,6 +103,14 @@ class TLETestCase(unittest.TestCase):
             },
             status=200,
         )
+
+    @responses.activate
+    def test_default_query_requests_latest_tle(self):
+        accessor = tle.TLERemoteAccessor("", "")
+        with patch.object(accessor, "limiter"):
+            accessor.read(self.ctim_norad_id)
+
+        self.assertIn("/limit/1/orderby/EPOCH%20desc/", responses.calls[-1].request.url)
 
     @responses.activate
     def test_ctim_tle_read(self):
