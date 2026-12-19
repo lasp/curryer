@@ -407,10 +407,10 @@ def _save_to_netcdf(
 
         # Determine if coordinates are 1D or 2D
         lat_is_1d = image_grid.lat.ndim == 1 or (
-            image_grid.lat.ndim == 2 and np.allclose(image_grid.lat, image_grid.lat[:, 0:1])
+            image_grid.lat.ndim == 2 and np.all(image_grid.lat == image_grid.lat[:, 0:1])
         )
         lon_is_1d = image_grid.lon.ndim == 1 or (
-            image_grid.lon.ndim == 2 and np.allclose(image_grid.lon, image_grid.lon[0:1, :])
+            image_grid.lon.ndim == 2 and np.all(image_grid.lon == image_grid.lon[0:1, :])
         )
 
         # Create coordinate variables
