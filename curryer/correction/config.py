@@ -79,7 +79,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
 from curryer.correction.io_config import (  # noqa: F401
     DEFAULT_NETCDF_ATTRIBUTES,
@@ -238,14 +238,22 @@ class ParameterSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     current_value: float = 0.0
-    bounds: list[float] = Field(default_factory=lambda: [-1.0, 1.0])
-    sigma: float | None = None
+    bounds: list[FiniteFloat] = Field(default_factory=lambda: [-1.0, 1.0], min_length=2, max_length=2)
+    sigma: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     units: str | None = None
     distribution: str = "normal"
     field: str | None = None
     transformation_type: str | None = None
     coordinate_frames: list[str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("bounds")
+    @classmethod
+    def _ordered_bounds(cls, bounds: list[float]) -> list[float]:
+        """Allow fixed parameters but reject reversed intervals."""
+        if bounds[0] > bounds[1]:
+            raise ValueError("Lower bound must not exceed upper bound.")
+        return bounds
 
 
 # Rotation axes of a CONSTANT_KERNEL frame (its CK's input columns) and their output-variable names.
@@ -275,6 +283,8 @@ class ParameterConfig(BaseModel):
         construction (Pydantic coerces both to :class:`ParameterSpec`
         automatically; ``None`` becomes an empty ``ParameterSpec()``).
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     ptype: ParameterType
     config_file: Path | None = None
@@ -356,6 +366,8 @@ class GeolocationConfig(BaseModel):
         :class:`ValueError` if the results carry no ``correlation_secondary``.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     meta_kernel_file: Path
     generic_kernel_dir: Path
     dynamic_kernels: list[Path] = Field(default_factory=list)
@@ -387,6 +399,8 @@ class RequirementsConfig(BaseModel):
         Percentage of accepted measurements below the threshold that a run must
         exceed to pass, in [0, 100); a run at exactly this percentage fails.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     performance_threshold_m: float = Field(gt=0)
     performance_spec_percent: float = Field(ge=0, lt=100)
@@ -547,6 +561,8 @@ class RegridConfig(BaseModel):
         Value assigned to output points that fall outside the input grid.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     output_grid_size: tuple[int, int] | None = None
     output_resolution_deg: tuple[float, float] | None = None
     output_bounds: tuple[float, float, float, float] | None = None
@@ -635,6 +651,8 @@ class CalibrationFiles(BaseModel):
         Optical point-spread-function calibration.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     los_vectors_file: Path | None = None
     psf_file: Path | None = None
 
@@ -683,7 +701,7 @@ class GeolocationSetup(BaseModel):
         ``None`` uses that function.  Excluded from JSON serialisation.
     """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     geo: GeolocationConfig
     requirements: RequirementsConfig
@@ -710,7 +728,8 @@ class Sweep(BaseModel):
     Attributes
     ----------
     parameters
-        The parameters to vary (at least one).  Each CONSTANT_KERNEL kernel
+        The parameters to vary (at least one). Each OFFSET_KERNEL parameter needs
+        its own file. Each CONSTANT_KERNEL kernel
         file needs one parameter for each of its three axes; hold an axis with
         ``bounds=[0.0, 0.0]`` (or at an offset ``b`` with ``[b, b]``).
     search_strategy
@@ -725,6 +744,8 @@ class Sweep(BaseModel):
     max_grid_sets
         Safety cap on total GRID_SEARCH parameter sets.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     parameters: list[ParameterConfig] = Field(min_length=1)
     search_strategy: SearchStrategy = SearchStrategy.RANDOM
@@ -741,6 +762,17 @@ class Sweep(BaseModel):
                 raise ValueError(
                     f"SearchStrategy.{self.search_strategy.name} requires at least one parameter in `parameters`."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_offset_kernel_files(self) -> "Sweep":
+        """Reject offsets that would overwrite the same kernel."""
+        seen: set[Path] = set()
+        for param in self.parameters:
+            if param.ptype == ParameterType.OFFSET_KERNEL and param.config_file is not None:
+                if param.config_file in seen:
+                    raise ValueError(f"Duplicate OFFSET_KERNEL file: {param.config_file}")
+                seen.add(param.config_file)
         return self
 
     @model_validator(mode="after")
@@ -837,6 +869,8 @@ class OutputConfig(BaseModel):
         :meth:`get_output_filename`.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     netcdf: NetCDFConfig | None = None
     output_filename: str | None = None
 
@@ -878,6 +912,8 @@ class CorrectionInput(BaseModel):
     ...     )
     ... ]
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     telemetry_file: Path
     science_file: Path

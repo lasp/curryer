@@ -180,6 +180,8 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   so does the correction loop.
 - The verification summary table's rows lined up with its borders only when the footer was not
   the widest line.
+- `Sweep` rejects duplicate OFFSET_KERNEL files and identifies the conflicting path.
+- Correction models reject unknown keys, invalid sampling intervals and negative standard deviations.
 - `OFFSET_KERNEL` offsets were converted from arcseconds twice and applied about 2e5 times too
   small; they are applied in radians as `load_param_sets` returns them.
 - `CONSTANT_KERNEL` attitude kernels covered only their two sentinel epochs because the
