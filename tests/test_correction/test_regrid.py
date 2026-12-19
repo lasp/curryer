@@ -346,5 +346,29 @@ class TestEndToEnd:
         assert np.allclose(lat_spacing, lat_spacing[0], rtol=1e-6)
 
 
+@pytest.mark.parametrize("size", [40, 60])
+@pytest.mark.parametrize("method", ["bilinear", "nearest"])
+def test_regrid_outside_uses_fill_value(size, method):
+    lon, lat = np.meshgrid(np.arange(size, dtype=float), np.arange(size, dtype=float))
+    result = regrid_irregular_to_regular(
+        np.ones_like(lon),
+        lon,
+        lat,
+        np.array([[0.0, -0.1, -10.0]]),
+        np.array([[2.0, 2.0, 2.0]]),
+        method=method,
+        fill_value=-99.0,
+    )
+    np.testing.assert_array_equal(result, [[1.0, -99.0, -99.0]])
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_indexed_regrid_preserves_small_edge_roundoff():
+    lon, lat = np.meshgrid(np.arange(60, dtype=float), np.arange(60, dtype=float))
+    result = regrid_irregular_to_regular(
+        np.ones_like(lon), lon, lat, np.array([[-0.0001, -0.002]]), np.array([[2.0, 2.0]])
+    )
+    np.testing.assert_allclose(result, [[1.0, np.nan]])
