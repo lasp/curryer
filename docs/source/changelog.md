@@ -178,6 +178,8 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 - Per-GCP attribution in `verify()` follows the measurements that survive filtering.
 - File-pair verification downloads an `s3://` observation once per pair (it was read twice), and
   so does the correction loop.
+- Mixed uGPS batches now round only leap-second samples in datetime and GPS day conversions.
+- UTC formatting now preserves the end of dates containing full month and weekday names.
 - The verification summary table's rows lined up with its borders only when the footer was not
   the widest line.
 - `OFFSET_KERNEL` offsets were converted from arcseconds twice and applied about 2e5 times too

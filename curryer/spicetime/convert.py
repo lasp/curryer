@@ -253,7 +253,9 @@ def to_utc(dt_val, date_format=None):
 
     # SPICE needs to know string length (plus 1).
     #   Ignore the "meta" commands.
-    nchar = len(date_format.split("::", 1)[0].rstrip()) + 1
+    picture = date_format.split("::", 1)[0].rstrip()
+    # September and Wednesday are the longest English names.
+    nchar = len(picture.replace("Month", "September").replace("Weekday", "Wednesday")) + 1
 
     return sp.timout(dt_val, date_format, nchar)
 

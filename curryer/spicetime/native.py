@@ -46,16 +46,17 @@ def ugps2datetime(times, ceil_leapseconds=True):
         diff = (leapsecs["ugps"].iloc[idx[idx2] + 1] - times[idx2]).values
         idx3 = diff < 1000000
         if idx3.any():
+            leap_indices = np.flatnonzero(idx2)[idx3]
             # Option to error since dt64 doesn't support leapseconds.
             if not ceil_leapseconds:
                 raise ValueError(
                     "Datetime64 does not support times within leapseconds! Set `ceil_leapseconds=True`"
                     " to round up those times and prevent this error (default)."
-                    f" Found [{idx3.sum()}] times: [{times[idx2 & idx3]}]"
+                    f" Found [{idx3.sum()}] times: [{times[leap_indices]}]"
                 )
 
             # Otherwise round times within leapseconds.
-            usec[idx2 & idx3] -= 1000000 - diff[idx3] % 1000000
+            usec[leap_indices] -= 1000000 - diff[idx3] % 1000000
 
     # Linux microseconds to datetime64, the former is the underlying data.
     return np.array(usec, dtype="M8[us]")
@@ -103,7 +104,8 @@ def ugps_to_gps_fraction(times):
         diff = (leapsecs["ugps"].iloc[idx[idx2] + 1] - times[idx2]).values
         idx3 = diff < constants.TimeConstant.SEC_TO_USEC
         if idx3.any():
-            usec[idx2 & idx3] -= constants.TimeConstant.SEC_TO_USEC - diff[idx3] % constants.TimeConstant.SEC_TO_USEC
+            leap_indices = np.flatnonzero(idx2)[idx3]
+            usec[leap_indices] -= constants.TimeConstant.SEC_TO_USEC - diff[idx3] % constants.TimeConstant.SEC_TO_USEC
 
     # Convert to fractional days.
     gps_days = usec / constants.TimeConstant.DAY_TO_USEC
