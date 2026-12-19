@@ -192,6 +192,7 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
   pair) writes the per-pair results NetCDF before raising.
 - Parameter values are stored under `NetCDFConfig.get_parameter_netcdf_metadata(...).variable_name`,
   so a custom `variable_name` in `parameter_metadata` works (it raised `KeyError`).
+- A failed NetCDF reprocessing request no longer changes the correlation threshold for later runs.
 - `CorrectionResult.met_threshold` counts only the pairs the best parameter set passes the
   match-quality gates on; it counted the errors of rejected pairs too.
 - The motion blur clipped the PSF. `convolve_psf_with_spacecraft_motion` returned the blurred

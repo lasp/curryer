@@ -935,33 +935,29 @@ class ErrorStatsProcessor:
             raise FileNotFoundError(f"NetCDF file not found: {filepath}")
 
         logger.info(f"Loading NetCDF results from: {filepath}")
-        input_data = xr.open_dataset(filepath)
-
-        # Override correlation threshold if provided
         original_threshold = self.config.minimum_correlation
-        if minimum_correlation is not None:
-            self.config.minimum_correlation = minimum_correlation
-            logger.info(f"Overriding correlation threshold: {original_threshold} → {minimum_correlation}")
+        with xr.open_dataset(filepath) as input_data:
+            # Validate that required variables exist
+            try:
+                self._validate_input_data(input_data)
+            except ValueError as e:
+                raise ValueError(
+                    f"NetCDF file missing required variables for error stats: {e}\n"
+                    f"Available variables: {list(input_data.data_vars.keys())}"
+                )
 
-        # Validate that required variables exist
-        try:
-            self._validate_input_data(input_data)
-        except ValueError as e:
-            raise ValueError(
-                f"NetCDF file missing required variables for error stats: {e}\n"
-                f"Available variables: {list(input_data.data_vars.keys())}"
-            )
-
-        # Reprocess with current configuration
-        results = self.process_geolocation_errors(input_data)
+            try:
+                if minimum_correlation is not None:
+                    self.config.minimum_correlation = minimum_correlation
+                    logger.info("Overriding correlation threshold: %s → %s", original_threshold, minimum_correlation)
+                results = self.process_geolocation_errors(input_data)
+            finally:
+                self.config.minimum_correlation = original_threshold
 
         # Add metadata about reprocessing
         results.attrs["reprocessed_from"] = str(filepath)
         results.attrs["reprocessing_date"] = str(np.datetime64("now"))
         if minimum_correlation is not None:
             results.attrs["correlation_threshold_override"] = minimum_correlation
-
-        # Restore original threshold
-        self.config.minimum_correlation = original_threshold
 
         return results

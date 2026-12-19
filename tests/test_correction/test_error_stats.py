@@ -1711,3 +1711,28 @@ class TestQualityWeights:
         assert "weighted_mean_error_m" not in restated.attrs
         assert "effective_measurements" not in restated.attrs
         assert restated.attrs["total_measurements"] == 2
+
+
+def test_failed_reprocessing_restores_threshold(tmp_path):
+    processor = ErrorStatsProcessor(config=_create_test_config(minimum_correlation=0.3))
+    path = tmp_path / "incomplete.nc"
+    xr.Dataset().to_netcdf(path)
+    with pytest.raises(ValueError, match="missing required variables"):
+        processor.process_from_netcdf(path, minimum_correlation=0.7)
+    assert processor.config.minimum_correlation == 0.3
+
+
+def test_processing_exception_restores_threshold(tmp_path, monkeypatch):
+    processor = ErrorStatsProcessor(config=_create_test_config(minimum_correlation=0.3))
+    path = tmp_path / "valid.nc"
+    xr.Dataset().to_netcdf(path)
+
+    def fail_processing(data):
+        assert processor.config.minimum_correlation == 0.7
+        raise RuntimeError("processing failed")
+
+    monkeypatch.setattr(processor, "_validate_input_data", lambda data: None)
+    monkeypatch.setattr(processor, "process_geolocation_errors", fail_processing)
+    with pytest.raises(RuntimeError, match="processing failed"):
+        processor.process_from_netcdf(path, minimum_correlation=0.7)
+    assert processor.config.minimum_correlation == 0.3
