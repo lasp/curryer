@@ -173,6 +173,9 @@ correlation_secondary` is below it, and raises where `correlation_secondary` is 
 
 ### Fixes
 
+- `save_image_grid` now places GeoTIFF pixel centers at the supplied coordinates, preserving
+  grid orientation and correcting shifts of up to half a pixel. Export raises `ValueError` if
+  the grid cannot define a single invertible affine transform.
 - Matched errors were converted to degrees with 111.0 km/degree and back with the WGS-84 radius,
   a 0.29% north-south error; both now use `WGS84_SEMI_MAJOR_AXIS_KM`.
 - Per-GCP attribution in `verify()` follows the measurements that survive filtering.
