@@ -36,6 +36,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 import xarray as xr
+from affine import Affine
 from netCDF4 import Dataset
 from scipy.io import loadmat, savemat
 
@@ -641,6 +642,9 @@ def save_image_grid(
     * ``.mat`` → MATLAB struct (key ``"GCP"``)
     * ``.tif`` / ``.tiff`` → GeoTIFF (requires ``rasterio``)
 
+    GeoTIFF coordinates are WGS84 pixel centers in degrees. The grid must
+    have at least two rows and two columns and fit a single affine transform.
+
     Parameters
     ----------
     filepath : Path
@@ -660,7 +664,8 @@ def save_image_grid(
     Raises
     ------
     ValueError
-        If the file extension is not supported.
+        If the file extension is unsupported or a GeoTIFF export is
+        requested for a grid without a valid affine transform.
 
     Examples
     --------
@@ -705,24 +710,57 @@ def _save_to_mat(filepath: Path, image_grid: ImageGrid, metadata: dict | None) -
         raise OSError(f"Error writing MAT file {filepath}: {e}") from e
 
 
+def _geotiff_transform(image_grid: ImageGrid) -> Affine:
+    """Map pixel corners to WGS84 longitude and latitude in degrees.
+
+    Parameters
+    ----------
+    image_grid : ImageGrid
+        Grid of pixel centers in degrees.
+
+    Returns
+    -------
+    Affine
+        Transform from (column, row) to (longitude, latitude).
+
+    Raises
+    ------
+    ValueError
+        If the centers do not define an invertible affine grid.
+    """
+    nrows, ncols = image_grid.data.shape
+    if nrows < 2 or ncols < 2:
+        raise ValueError("GeoTIFF export needs at least two rows and two columns to infer pixel spacing.")
+
+    rows, cols = np.ogrid[:nrows, :ncols]
+    coefficients = []
+    for coords in (image_grid.lon, image_grid.lat):
+        if not np.isfinite(coords).all():
+            raise ValueError("GeoTIFF export requires finite longitude and latitude coordinates.")
+        origin = coords[0, 0]
+        col_step = (coords[0, -1] - origin) / (ncols - 1)
+        row_step = (coords[-1, 0] - origin) / (nrows - 1)
+        # Absolute tolerance in degrees keeps the check independent of the grid's location.
+        if not np.allclose(coords, origin + col_step * cols + row_step * rows, rtol=0, atol=1e-8):
+            raise ValueError("GeoTIFF export requires longitude and latitude coordinates on an affine grid.")
+        # GeoTIFF locates the outer corner of pixel (0, 0), half a step back along each axis.
+        coefficients.extend((col_step, row_step, origin - 0.5 * (col_step + row_step)))
+
+    transform = Affine(*coefficients)
+    if transform.is_degenerate:
+        raise ValueError("GeoTIFF export requires independent row and column directions.")
+    return transform
+
+
 def _save_to_geotiff(filepath: Path, image_grid: ImageGrid, metadata: dict | None) -> None:
     """Save ImageGrid to GeoTIFF file (private helper)."""
     try:
         import rasterio
-        from rasterio.transform import from_bounds
     except ImportError as e:
         raise ImportError("GeoTIFF export requires 'rasterio'. Install with: pip install rasterio") from e
 
     nrows, ncols = image_grid.data.shape
-
-    # Compute geographic bounds
-    minlon = image_grid.lon.min()
-    maxlon = image_grid.lon.max()
-    minlat = image_grid.lat.min()
-    maxlat = image_grid.lat.max()
-
-    # Create affine transform
-    transform = from_bounds(minlon, minlat, maxlon, maxlat, ncols, nrows)
+    transform = _geotiff_transform(image_grid)
 
     # Write to file
     try:

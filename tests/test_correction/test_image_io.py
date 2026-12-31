@@ -1,6 +1,6 @@
 """Unit tests for image_io module.
 
-Tests for MATLAB, HDF, and NetCDF I/O functions.
+Tests for MATLAB, HDF, NetCDF and GeoTIFF I/O functions.
 """
 
 import tempfile
@@ -11,6 +11,7 @@ import pytest
 
 from curryer.correction.grid_types import ImageGrid, NamedImageGrid
 from curryer.correction.image_io import (
+    _geotiff_transform,
     load_gcp_chip_from_hdf,
     load_image_grid,
     load_named_image_grid,
@@ -42,6 +43,47 @@ def _make_grid(rows: int = 10, cols: int = 10, with_height: bool = False) -> Ima
 
 class TestImageGridSaveLoad:
     """Test save/load round-trips for ImageGrid."""
+
+    def test_geotiff_pixel_centers(self, tmp_path):
+        """Reading the GeoTIFF at pixel centers recovers the original coordinates."""
+        rasterio = pytest.importorskip("rasterio")
+        lon, lat = np.meshgrid([-115.0, -114.5, -114.0, -113.5], [39.0, 38.75, 38.5])
+        grid = ImageGrid(data=np.arange(12).reshape(3, 4), lat=lat, lon=lon)
+        path = tmp_path / "chip.tif"
+        save_image_grid(path, grid)
+
+        with rasterio.open(path) as src:
+            np.testing.assert_array_equal(src.read(1), grid.data)
+            assert src.bounds == pytest.approx((-115.25, 38.375, -113.25, 39.125), abs=1e-12)
+            for row, col in np.ndindex(grid.data.shape):
+                assert src.xy(row, col) == pytest.approx((lon[row, col], lat[row, col]), abs=1e-12)
+
+    def test_geotiff_rotated_grid(self):
+        """Keep the step along both axes even when latitude increases down the image."""
+        rows, cols = np.indices((4, 5))
+        lon = -115.0 + 0.02 * cols - 0.001 * rows
+        lat = 38.0 + 0.001 * cols + 0.02 * rows
+        transform = _geotiff_transform(ImageGrid(data=rows, lat=lat, lon=lon))
+        centers = [(col + 0.5, row + 0.5) for row, col in np.ndindex(rows.shape)]
+        transform.itransform(centers)
+        np.testing.assert_allclose(centers, np.column_stack((lon.ravel(), lat.ravel())), rtol=0, atol=1e-12)
+
+    @pytest.mark.parametrize(("rows", "cols"), [(1, 3), (3, 1)])
+    def test_geotiff_unknown_pixel_spacing(self, rows, cols):
+        with pytest.raises(ValueError, match="at least two rows and two columns"):
+            _geotiff_transform(_make_grid(rows, cols))
+
+    def test_geotiff_invalid_coordinates(self):
+        grid = _make_grid()
+        grid.lon[2, 3] += 1e-5
+        with pytest.raises(ValueError, match="affine grid"):
+            _geotiff_transform(grid)
+        grid.lon[2, 3] = np.nan
+        with pytest.raises(ValueError, match="finite"):
+            _geotiff_transform(grid)
+        grid.lon[:] = -115.0
+        with pytest.raises(ValueError, match="independent"):
+            _geotiff_transform(grid)
 
     def test_netcdf_round_trip(self):
         """Test save and load ImageGrid from NetCDF."""
