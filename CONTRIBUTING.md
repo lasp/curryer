@@ -42,8 +42,8 @@ pre-commit install
    `docs/source/` that describes the old behavior.
 
 `pytest` skips the tests marked `extra`. Most of those need elevation files, which
-`bin/download_dem.py` downloads; run them with `pytest --run-extra`. Two other tests
-read from a private S3 bucket when AWS credentials are set, and are skipped otherwise.
+`bin/download_dem.py` downloads; run them with `pytest --run-extra`. Two others download
+from the NAIF website. The default run needs no network access and no AWS credentials.
 
 New tests go in `tests/test_<module>/`, and tests of one mission's data in a folder named for the
 mission.

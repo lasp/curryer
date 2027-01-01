@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 import pandas as pd
-import requests
+import pytest
 import responses
 from requests import exceptions
 
@@ -24,25 +24,12 @@ logger = logging.getLogger(__name__)
 utils.enable_logging(extra_loggers=[__name__])
 
 
-def is_url_dependency_available(url):
-    """Check if a URL can be accessed."""
-    try:
-        resp = requests.get(url, timeout=5)
-        resp.raise_for_status()
-        return True
-    except Exception:
-        logger.exception("Exception raised when accessing the url:")
-        logger.error("The required URL is inaccessible, this test can not continue!")
-        logger.error("URL dependency: %r", url)
-        return False
-
-
 class LeapsecondTestCase(unittest.TestCase):
     """Test the leapsecond module under real conditions.
 
     NOTE: Two tests use the kernel pool (but don't modify it), and two tests
     make real URL requests to the NAIF website (but don't modify real files).
-    The URL tests will be skipped if the site is unavailable.
+    The URL tests are marked as extra, so they only run with --run-extra.
 
     """
 
@@ -70,9 +57,7 @@ class LeapsecondTestCase(unittest.TestCase):
         tai = unitim(0, "et", "tai")
         self.assertAlmostEqual(-32.183927, tai, places=6)
 
-    @unittest.skipUnless(
-        is_url_dependency_available(leapsecond.LEAPSECOND_BASE_URL), "URL dependency is not available!"
-    )
+    @pytest.mark.extra
     def test_check_for_update_and_included_kernel_is_uptodate(self):
         # WARNING: This test depends on the following URL:
         #   https://naif.jpl.nasa.gov/pub/naif/generic_kernels/lsk/
@@ -80,9 +65,7 @@ class LeapsecondTestCase(unittest.TestCase):
         self.assertIsNone(r, "The modules leapsecond kernel is out of date!")
 
     @patch.object(leapsecond.sp, "furnsh", autospec=True)
-    @unittest.skipUnless(
-        is_url_dependency_available(leapsecond.LEAPSECOND_BASE_URL), "URL dependency is not available!"
-    )
+    @pytest.mark.extra
     def test_update_an_outdated_kernel_file(self, mock_furnsh):
         # WARNING: This test depends on the following URL:
         #   https://naif.jpl.nasa.gov/pub/naif/generic_kernels/lsk/
