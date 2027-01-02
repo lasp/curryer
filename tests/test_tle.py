@@ -1,6 +1,7 @@
 import logging
 import re
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -104,7 +105,8 @@ class TLETestCase(unittest.TestCase):
         )
 
     @responses.activate
-    def test_ctim_tle_read(self):
+    @patch("curryer.tle.time.sleep")
+    def test_ctim_tle_read(self, mock_sleep):
         accessor = tle.TLERemoteAccessor("", "")
         table = accessor.read(
             self.ctim_norad_id, query_args=[("epoch", "range", ("2023-08-01", "2023-08-06"))], index_col="epoch"
@@ -114,6 +116,7 @@ class TLETestCase(unittest.TestCase):
         self.assertTrue((table["object_name"] == "CTIM").all())
         self.assertEqual(table.index[0], np.datetime64("2023-08-01 02:52:41.704032"))
         self.assertEqual(table.index[-1], np.datetime64("2023-08-05 21:28:55.890912"))
+        mock_sleep.assert_called()
 
     def test_ctim_tle_write(self):
         table = pd.DataFrame(

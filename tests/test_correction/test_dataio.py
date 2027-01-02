@@ -1,6 +1,6 @@
 """Tests for ``curryer.correction.dataio`` (generic, no AWS credentials needed).
 
-CLARREO-specific S3 integration tests live in ``clarreo/test_clarreo_dataio.py``.
+CLARREO-specific tests against a mocked S3 bucket live in ``clarreo/test_clarreo_dataio.py``.
 """
 
 from __future__ import annotations
